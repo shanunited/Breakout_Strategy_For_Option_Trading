@@ -1,0 +1,10 @@
+streamlit>=1.66,<2
+pandas>=2.0,<3
+requests>=2.31,<3
+python-dotenv>=1.0,<2
+pytest>=8,<10
+upstox-python-sdk>=2.22,<3
+websocket-client>=1.8,<2
+protobuf>=5.26,<8
+tzdata>=2025.1
+filelock>=3.16,<4
