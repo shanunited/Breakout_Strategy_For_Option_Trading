@@ -1,4 +1,4 @@
-"""Persistent paper strategy; exits, scanner and one-lot entries share observed data."""
+"""Archived V2 fixed-point strategy. Production V3 uses v3_engine.RetestEngine."""
 from __future__ import annotations
 from datetime import datetime, time
 import json

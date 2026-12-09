@@ -10,7 +10,7 @@ from persistence import SCHEMA, session_config
 from provider import DemoProvider
 from risk import metrics
 from settings import Settings, IST
-from worker import process_once, replay
+from legacy_worker import process_once, replay
 
 DAY='2026-10-26'
 START=datetime(2026,10,26,10,0,tzinfo=IST)

@@ -14,3 +14,15 @@ data/
 *.sqlite3-wal
 *.log
 artifacts/*.zip
+artifacts/*.tgz
+*.key
+*.pem
+# Private research snapshots, generated reports and local runtime files.
+artifacts/*
+!artifacts/pytest-results.xml
+!artifacts/validation.md
+*.pid
+IP (1).txt
+momentum_v4/recorded-replay-results.json
+momentum_v4/test-results.xml
+*.tar.gz

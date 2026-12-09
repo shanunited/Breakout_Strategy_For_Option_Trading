@@ -1,0 +1,26 @@
+[Unit]
+Description=Momentum V3 versus V4 research dashboard
+After=network-online.target
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/upstox-momentum-v4
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=V4_STATE_DIR=/var/lib/upstox-momentum-v4
+Environment=STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+ExecStart=/opt/upstox-momentum/.venv/bin/python -m streamlit run /opt/upstox-momentum-v4/dashboard.py --server.address 127.0.0.1 --server.port 8504 --server.headless true --server.fileWatcherType none
+Restart=always
+RestartSec=15
+Nice=15
+CPUWeight=10
+CPUQuota=15%
+MemoryMax=384M
+TasksMax=32
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/upstox-momentum-v4
+ReadOnlyPaths=/opt/upstox-momentum /opt/upstox-oi-dashboard
+PrivateTmp=true
+UMask=0077
+[Install]
+WantedBy=multi-user.target

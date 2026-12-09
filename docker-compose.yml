@@ -17,7 +17,25 @@ services:
       retries: 3
   worker:
     build: .
-    command: python worker.py --mode ${WORKER_MODE:-live}
+    command: python worker.py --mode live
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/project/data
+    restart: unless-stopped
+  collector:
+    build: .
+    command: python minute_collector.py
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./data:/project/data
+    restart: unless-stopped
+  daily-recorder:
+    build: .
+    command: python daily_recorder.py
     env_file:
       - path: .env
         required: false

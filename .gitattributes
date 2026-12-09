@@ -1,0 +1,2 @@
+# Frozen V3 files are verified by byte-level SHA-256 hashes, including newlines.
+momentum_v4/vendor/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

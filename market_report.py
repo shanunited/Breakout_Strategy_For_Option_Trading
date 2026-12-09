@@ -17,7 +17,7 @@ def session_quote(q, day):
     return datetime.fromtimestamp(q['last_trade_ms']/1000,IST).date()==day
 
 
-def day_candles(rows, day):
+def day_candles(rows, day, schedule=None):
     """Validate actual observations; never fill missing minutes with invented prices."""
     output={}
     for row in rows:
@@ -26,7 +26,8 @@ def day_candles(rows, day):
             raise ValueError('Candle timestamp must include timezone')
         stamp=stamp.astimezone(IST)
         prices=[row[k] for k in ('open','high','low','close')]
-        if stamp.date()!=day or not time(9,15)<=stamp.time()<time(15,30):
+        valid_session=schedule.contains(stamp) if schedule else time(9,15)<=stamp.time()<time(15,30)
+        if stamp.date()!=day or not valid_session:
             continue
         if not all(positive(x) for x in prices) or row['high']<max(row['open'],row['close'],row['low']) or row['low']>min(row['open'],row['close']):
             raise ValueError('Invalid OHLC candle returned by market-data API')

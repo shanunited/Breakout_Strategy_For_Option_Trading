@@ -1,4 +1,4 @@
-"""Capital accounting shared by strategy, summary and dashboard."""
+"""Archived V2 finite-capital accounting; V3 uses v3_analytics and unlimited capital."""
 
 
 def metrics(trades, config):

@@ -85,6 +85,20 @@ def test_master_excludes_weeklies_indexes_and_expired(monkeypatch):
     assert not p.session.get.called # no Authorization header sent to the public CDN
 
 
+def test_v3_master_rejects_missing_tick_or_fractional_lot(monkeypatch):
+    from v3_config import V3Settings
+    p=client();p.c=V3Settings()
+    base=dict(instrument_key='NSE_FO|GOOD',segment='NSE_FO',instrument_type='CE',weekly=False,
+        underlying_type='EQUITY',underlying_key='NSE_EQ|ABC',strike_price=100,
+        expiry='2026-11-23',lot_size=150,tick_size=5,trading_symbol='ABC CE')
+    no_tick=dict(base,instrument_key='NSE_FO|NO_TICK');no_tick.pop('tick_size')
+    fractional=dict(base,instrument_key='NSE_FO|FRACTION',lot_size=150.5)
+    data=[dict(instrument_key='NSE_EQ|ABC',segment='NSE_EQ',instrument_type='EQ',trading_symbol='ABC'),base,no_tick,fractional]
+    monkeypatch.setattr('provider.requests.get',Mock(return_value=Mock(content=json.dumps(data).encode())))
+    eq,options=p.universe(date(2026,11,4))
+    assert [c['key'] for c in options['NSE_EQ|ABC']['CE']]==['NSE_FO|GOOD']
+
+
 def test_schedule_weekends_holidays_and_shortened_session():
     day=date(2026,10,26)
     normal=regular_schedule(day)

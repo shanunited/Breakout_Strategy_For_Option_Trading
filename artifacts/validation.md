@@ -1,57 +1,51 @@
-﻿# Current validation: real Upstox dashboard
+# V3 execution and validation
 
-Checked **26 October 2026 IST** after the request to use actual market data.
+As of 2026-11-04T11:39:20.383197+05:30 (Asia/Kolkata). This is an active partial market session, not a completed daily result.
 
-## Active application
+## Implemented and running
 
-- Dashboard: http://127.0.0.1:8502
-- Production source: **Upstox only**. The dashboard has no demo/replay selector and does not read synthetic databases.
-- Worker: `python worker.py --mode live`, running independently of the browser.
-- Old synthetic records are retained in their separate databases for test/history preservation. They are not production market results.
+- Dual 3% stock qualification vs previous close OR confirmed session open; first unambiguous direction and monthly ATM contract locked.
+- Post-qualification option premium high, >=1-contract-tick pullback, frozen high, equality-inclusive retest buy.
+- One lot and one entry per stock/day, unlimited virtual capital, no fixed rupee stop or profit target.
+- Initial and immediately active 5% trailing premium stop, Decimal tick rounding, chronological watermark, observed bid-side exits and pending/unresolved handling.
+- Separate persistent live/replay ledgers, state timelines, fills/stop updates, complete/incomplete accounting, analytics and CSV exports.
+- Independent worker/recorder/dashboard running at http://127.0.0.1:8502. V2 reports/ledgers remain on their separate archive page.
 
-## Checks executed
+## Live verification snapshot
 
-| Check | Result |
+| Check | Evidence |
 |---|---|
-| Full automated suite | **65 passed in 7.21 seconds** |
-| Test evidence | `artifacts/pytest-results.xml` |
-| Production report rejects synthetic quote sources | PASS |
-| Quotes from another date cannot become today's report | PASS |
-| Importing today's observations cannot create retrospective trades | PASS |
-| Missing quotes/history are not interpolated or invented | PASS |
-| After-close prices remain readable without treating them as fresh executable prices | PASS |
-| Actual intraday/daily candle endpoint request and response handling | PASS with mocked API |
-| All production dashboard views and search | PASS with isolated mocked data |
-| Production UI does not fall back to existing synthetic replay history | PASS |
-| Live worker/dashboard restart | PASS |
+| Upstox V3 feed | CONNECTED, no heartbeat error |
+| Actual universe | 218 F&O stocks |
+| Fresh stock observations at snapshot | 215 |
+| Requested / WebSocket subscribed | 250 / 250 |
+| V3 paper entries / exits / open | 25 / 24 / 1 |
+| Gross purchases | INR 463,695.00 |
+| Realized net paper P&L | INR 621.04 |
+| Current complete marked net P&L | INR 812.45 |
+| Unknown marks at this snapshot | 0 |
+| Legacy open positions | 0 |
 
-## Credential and actual-data status
+Every V3 trade was checked for actual locked lot/tick metadata, one entry per stock, a stop initialized from the executed entry, monotonic recorded stop updates, authentic Upstox quote payload sources, exactly one buy and at most one sell, valid exit reasons and net P&L reconciliation. The active schema has no fixed target column. V2 and V3 same-day underlying entry sets do not overlap. Open SAGILITY/OFSS stop states survived a controlled process restart; later changes reflect subsequent market observations.
 
-The user saved the private access token in the project's `.env` file. **Live Upstox REST authentication succeeded**. Credentials were neither printed nor copied into source files. A forced real-data import completed successfully for 26 October 2026, fetched at **22:40:44 IST**.
+Four open V2 positions were operationally closed during handover at observed bid prices with reason STRATEGY_UPGRADE_EXIT. They were not retrospectively converted to V3 retest trades. Earlier V2 entry dates/records remain unchanged.
 
-Downloaded actual report contents:
+## Tests and replay
 
-| Item | Verified result |
-|---|---:|
-| F&O stock universe | 213 |
-| Matching-date stock quotes | 213 |
-| Closing gainers at least +3% | 29 |
-| Closing losers at most -3% | 5 |
-| Shortlisted monthly stock options with quotes/history | 34 |
-| Actual one-minute stock candles | 12,750 |
-| Actual one-minute option candles | 12,661 |
-| API warnings / missing stock quotes | 0 / 0 |
-| Recorded paper trades for today | 0 |
-| Verified strategy P&L | Not recorded |
+Full suite: **151 passed**, 19.886 seconds, no failures. Evidence: artifacts/pytest-results.xml. This includes mandatory V3 signal/trailing/execution/restart/capital/calendar/isolation/safety checks plus preserved V2 regression tests.
 
-The production dashboard was exercised against the downloaded real database: 34 shortlist rows, 213 all-stock rows, and two actual price-history charts rendered without exceptions. The server health check returned HTTP 200 / ok. The independent live worker and dashboard were restarted with the saved configuration. Exact historical fills and strategy P&L are not claimed, because this worker started collecting data after the session ended.
+All five V3 dashboard views were exercised with actual live data and separately with synthetic data using Streamlit AppTest; no UI exceptions. HTTP health returned ok. Dependencies were checked with pip install -r requirements.lock.txt and pip check; all pinned requirements were present with no broken dependencies.
 
-The running live worker rereads the saved .env while waiting for a missing token. Once the token is saved, it retries authentication, checks the market calendar, and after market close imports matching-date Upstox stock/option quotes and intraday price paths. Report evidence is written only from actual Upstox observations to `data/market_reports/<date>.json` and the live database's `market_reports` table. No demo fallback is present.
+Fresh, explicitly synthetic replay completed eight trades, zero open, gross purchases INR 550,000, peak deployment INR 494,500. Its generated profit is a software test outcome and must not be treated as market performance. The fixture intentionally includes missing observations, and coverage flags remain visible. Outputs: artifacts/v3_synthetic_results.json, v3_synthetic_trades.csv and v3_synthetic_events.csv. Replay checkpoints were tested for repeat-run idempotence and isolation from the live ledger.
 
-## What today's report establishes
+## Deployment and remaining boundaries
 
-Once authentication succeeds, the after-close report shows available matching-date stock prices and previous closes across the discovered NSE stock-option universe, the closing +/-3% momentum shortlist, nearest listed monthly ATM contracts, lot sizes, option premiums/highs, and actual one-minute price paths for shortlisted instruments. It shows fetch and last-trade timestamps and identifies missing-date quotes.
+PowerShell services start/stop only recorded project processes after PID/start-time checks. SQLite locks prevent duplicate workers. The native one-minute archive backfills actual candles independently; its cadence scales to reserve API quota, and it can lag live execution. Streamlit never makes trading decisions.
 
-This closing shortlist does not reconstruct every stock's intraday eligibility. Historical OHLCV alone cannot establish exact intraday bid/ask depth or execution order. When the worker did not record executable prices during the session, strategy P&L is **Not recorded**. No retrospective fill prices or profit/loss numbers are invented. Existing genuine paper fills collected by the live worker remain in the Paper ledger.
+Docker Compose configuration validated successfully. Container runtime/build execution was not verified because the Docker Desktop Linux engine is not running. The application is running via the verified Windows services.
 
-Read `README.md` for setup and automatic import behavior, and `API_VERIFICATION.md` for the official quote, candle and schedule references. The unchanged trading worker remains paper-only with no real order API calls.
+A completed live V3 EOD session has not yet occurred during this upgrade. EOD, missing quotes, safety recovery and special-session deadlines pass controlled tests. Data/PC outages or missing executable depth can still prevent liquidation; the ledger keeps an unresolved position rather than inventing a fill. Past unknown valuations and observation gaps make drawdown/coverage incomplete even when the current mark is available. The session began after the regular open; no full-day live coverage is claimed.
+
+Paper depth fills omit real order queue priority, cancellation after observation and market impact. Charges and extra slippage are configurable estimates. The read-only API allowlist blocks broker order paths; no real orders were submitted.
+
+Official source links and exact startup commands are in README.md. Earlier validation notes are preserved in artifacts/validation_v2_archive.md.

@@ -7,7 +7,13 @@ foreach ($record in $records) {
     $running = Get-Process -Id $record.Id -ErrorAction SilentlyContinue
     if (-not $running) { continue }
     $details = Get-CimInstance Win32_Process -Filter "ProcessId = $($record.Id)"
-    $expectedScript = if ($record.Name -eq 'worker') { 'worker.py' } else { 'streamlit' }
+    $expectedScript = switch ($record.Name) {
+        'worker' { 'worker.py' }
+        'collector' { 'minute_collector.py' }
+        'recorder' { 'daily_recorder.py' }
+        'dashboard' { 'streamlit' }
+        default { throw "Unknown recorded service: $($record.Name)" }
+    }
     if ($running.StartTime.ToUniversalTime().ToString('o') -ne $record.StartedUtc -or $details.CommandLine -notmatch [regex]::Escape($expectedScript)) {
         throw "Process $($record.Id) no longer matches its recorded service; refusing to stop it."
     }

@@ -1,3 +1,4 @@
+# V3 uses standard-library Decimal for tick prices and money. No order SDK client is instantiated.
 streamlit>=1.66,<2
 pandas>=2.0,<3
 requests>=2.31,<3

@@ -1,5 +1,6 @@
-﻿.env
+.env
 .env.*
+.streamlit/secrets.toml
 !.env.example
 .git
 .venv
@@ -9,3 +10,10 @@ data
 artifacts
 *.sqlite3*
 *.log
+*.key
+*.pem
+*.pid
+IP (1).txt
+momentum_v4/recorded-replay-results.json
+momentum_v4/test-results.xml
+*.tar.gz

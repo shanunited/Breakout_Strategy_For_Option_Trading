@@ -1,0 +1,84 @@
+Momentum Retest V4 — simplified implementation
+
+Scope
+Only active positions use the immediate trade-event queue. The frozen deployed
+V3 engine retains periodic stock scanning, option locking, retests and entries.
+No volume-triggered processing, additional control engines or real orders.
+The vendor directory is byte-for-byte frozen with baseline_manifest.json.
+V3 already buffers intermediate updates. Its one-second cycle can delay an
+action without necessarily discarding the stop-crossing event. Compare measured
+reaction time separately from evidence of genuinely missed events.
+
+Data path
+Independent Upstox WebSocket -> bounded active-trade queue -> one V4 engine owner
+ -> durable v4_live.sqlite3. Periodic scans use that same engine and same rules.
+Slow REST and metadata warming run separately. No request per market event.
+Book-only changes refresh the cache. They do not enter the fast strategy queue.
+The normal periodic engine still handles its existing execution retry semantics.
+Raw fast updates go to a bounded asynchronous telemetry.sqlite3 archive, rather
+than duplicating every fast update in the critical trade ledger. Stops/fills
+remain synchronous and durable. Captured events are observed feed updates,
+not complete exchange tick-by-tick data. Recording ends after V4 exits.
+
+Guarded operation
+Live paper operation requires BOTH --paper and V4_FEED_RESOURCE_APPROVED=true.
+Deployment defaults to record-only. HTTP 401/403 retries wait five minutes and
+are displayed as blocked; they never cause a production connection to close.
+No live results or latency acceptance is claimed until independent feed access,
+subsecond option delivery and representative resource load have been verified.
+Historical observed quote paths can establish source-time frequency, but not
+precise local arrival frequency when original receipt clocks were not saved.
+
+Clock checks run even without events. Missing valid closing quotes leave a
+durable EOD pending exit, never a fictional fill. Existing active risk continues
+when a recording fault prevents new entries. Disconnects retain unresolved risk
+until valid data returns. V3 freshness, pending-exit and quote-stamped paper fills
+remain unchanged; faster decisions need not imply improved simulated prices.
+
+Storage
+State: /var/lib/upstox-momentum-v4
+Logs: systemd journal, rate-limited by the units
+Research cap: 512 MiB; free-space floor: 8 GiB. Research stops and new entries
+are gated when limits are reached. Active position management continues.
+No production history is changed and no automatic historical-file deletion runs.
+Queue overflow and archive drops remain explicit and invalidate coverage claims.
+Single worker lock prevents duplicate V4 ownership. Separate SQLite archive writer
+never writes the trade ledger. SQLite WAL/FULL protects trading records.
+
+Dashboard
+Separate loopback port 8504. Only Production V3 and V4 are compared.
+V3 DB is opened mode=ro. Unmatched contracts remain visible. Existing V3 local
+latencies and verified missed subsecond breaches show Unavailable because V3
+has no complete receipt-timed raw event trace. Independent-feed coverage and
+entry differences are disclosed. No synthetic performance enters live ledgers.
+
+Access from Windows
+ssh -i C:\Users\shant\Downloads\ssh-key-2026-10-05.key -N -L 8504:127.0.0.1:8504 ubuntu@132.226.187.222
+Then open http://127.0.0.1:8504 . No V3/OI/Nginx changes are needed.
+
+Verification
+Run the isolated tests: python -m pytest tests -q
+Replay saved actual paths: python replay_saved_paths.py PATH --output results.json
+Replay is a software validation command, not an additional operating engine.
+The actual live <50 ms P95 acceptance target is unverified while feed-blocked.
+Square-off tests assert a persisted signal without ticks and execution once a
+valid quote exists, preserving V3's no-fabricated-exit rule.
+
+Deployment
+Separate /opt/upstox-momentum-v4 source; no changes to /opt/upstox-momentum.
+Separate upstox-momentum-v4-worker and upstox-momentum-v4-dashboard services.
+Read-only protection on production paths; memory/CPU/I/O limits on V4 only.
+Credentials are read privately through V4_CREDENTIAL_FILE; never packaged.
+V4-specific settings: /etc/upstox-momentum-v4.conf .
+
+Activation, only after feed/resource acceptance
+Set V4_FEED_RESOURCE_APPROVED=true in the V4 config and add --paper to the V4
+worker ExecStart using a V4-only service override. Restart only the V4 worker.
+Do not activate just because authorization succeeds: require decoded option
+events, arrival-frequency evidence and representative resource/latency checks.
+
+Rollback
+sudo systemctl disable --now upstox-momentum-v4-worker upstox-momentum-v4-dashboard
+Preserve /var/lib/upstox-momentum-v4 and all unresolved positions for audit.
+Stopping V4 does not close paper positions or prove they exited. Production
+V3/OI require no restart. No source deletion or history cleanup is necessary.

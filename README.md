@@ -1,123 +1,165 @@
-# Upstox momentum breakout — PAPER TRADING — NO REAL ORDERS
+# Upstox momentum premium retest paper trading ? V3
 
-A separate market-data/trading worker and a Streamlit viewer. The original REST scanner, contract discovery, prior-high breakout logic, depth fills, SQLite tables, and dashboard concept have been retained and extended. Original source is preserved locally in `artifacts/original_source.zip`.
+Same-timestamp cross-instrument observations use instrument-key order as a deterministic tie-break; exact sub-millisecond cross-stock ordering cannot be recovered from these timestamps.
 
-## Run the real-data dashboard
+This application uses real Upstox data for **paper trading only**. It cannot send broker orders: its HTTP gateway accepts only allowlisted GET market-data paths. The SDK is used solely for the official feed protobuf. No order API object is instantiated.
 
-The production dashboard now opens **Upstox data only**. Synthetic demo/replay databases are never offered as dashboard sources. Old synthetic records remain isolated in their original files for testing and are not mixed into live results.
+V3 is the default worker. The dashboard has exactly three pages: **Overview**, **Backtest Results**, and **Detailed Report**. Overview shows realized net P&L, completed trades, win rate, and a six-column entry/exit table. Backtest Results keeps each historical scenario separate. Scanner data, analytics, execution timelines, health, diagnostics, downloads, synthetic test replay and the expandable V2 archive are inside Detailed Report. Earlier V2 records do not describe the V3 strategy or populate its ledger.
 
-Python 3.11+ is recommended. From this project directory:
+## Isolated V4 implementation
+
+`momentum_v4/` contains the separate event-driven active-position paper engine,
+dashboard, service units and tests. See [V4 operations](momentum_v4/OPERATIONS.txt)
+for setup, feed validation and rollback. Its vendor manifest pins the deployed
+V3 baseline. V4 defaults to record-only; paper operation requires both `--paper`
+and `V4_FEED_RESOURCE_APPROVED=true`. The main V3 services remain separate.
+
+Run the suites in separate processes: `python -m pytest tests -q` and
+`python -m pytest momentum_v4/tests -q`. Use the project virtual environment and
+install the declared dependencies. Credentials, runtime databases and private
+research snapshots are excluded from Git.
+
+## Exact strategy
+
+1. Scan the actual NSE equity stock-option universe from the daily Upstox instrument master. Confirm the regular-session opening price and previous-session close. Require a current-day, post-open trade and session OHLC timestamp; pre-open indicative prices cannot qualify a stock.
+2. CE qualifies when the stock is at least +3% from **either** previous close or today's open. PE qualifies at -3% from either. If the references imply both directions, wait until a later valid observation is unambiguous. Record the reference(s), observation time and trade time.
+3. Lock the first unambiguous direction and the nearest suitable unexpired **monthly** ATM contract at that qualification price. Equal strike distances select the lower strike using Decimal comparisons. Missing tick/lot/contract metadata is rejected. Later stock moves do not change or discard the setup.
+4. Collect only chronological, valid option trades at/after the qualification confirmation. The option's published daily high is deliberately ignored. Track its highest observed premium until a decline of at least one actual contract tick occurs. Freeze that high as the retest reference.
+5. Buy **one actual lot** when a later valid option premium reaches or exceeds that frozen reference. Equality is sufficient. A continuously rising premium or repeated equal premiums cannot enter without an earlier pullback. There is no percentage pullback requirement or breakout buffer.
+6. Entry uses full-lot ask-side visible-depth VWAP, a configured entry spread limit and both-sided one-lot depth. An unfilled retest can retry on fresh executable depth while the premium remains at/above the reference. A faded retest waits again. Only one filled entry per stock/day is possible, with a deterministic persisted trade ID and database uniqueness constraints.
+7. Initial theoretical stop = executed average entry premium x 0.95. Highest post-entry premium starts at the executed entry price, independent of the pre-entry reference. Every new chronological post-entry premium can raise the watermark and trailing stop. **There is no fixed target and no fixed rupee stop.**
+8. The stop triggers only when observed **option LTP** reaches/falls below its active level. A low bid alone does not generate the stop signal. Execution uses the observed full-lot bid VWAP. Gaps can fill below the stop; missing/stale executable quotes leave an explicitly pending or unresolved exit. A pending stop is never cancelled on a rebound.
+9. Default new-entry cutoff is **15:15 IST**, default square-off **15:20 IST**, exit reason `EOD_EXIT`. Official NSE/NFO overlapping trading windows, holidays, shortened sessions and special sessions are honoured. For sessions opening after configured deadlines, exits move to ten minutes before final close and entries stop five minutes earlier. No valid late-session quote means `UNRESOLVED_EOD`, never a fabricated close. Unresolved prior-session exposure blocks new entries until an observed safety exit resolves it.
+
+## Tick rounding and costs
+
+Financial calculations use `decimal.Decimal`, converting API price representations through strings. Theoretical long-option stops are rounded **down** to the contract's actual exchange tick and never decrease. The theoretical and effective stops and effective percentage distances are persisted. At the minimum representable price, the stop is clamped to one tick; its effective distance can be zero and is explicitly shown.
+
+For example, 1.10 with a 0.01 tick yields theoretical SL 1.045 and effective SL 1.04. Later highs 1.20, 1.30 and 1.40 yield effective stops 1.14, 1.23 and 1.33. At entry 100, highs 110/125/140 give stops 104.50/118.75/133 when the contract tick permits them.
+
+A visible-depth average can lie between ticks, because it averages multiple valid individual exchange prices. Extra adverse slippage in ticks is configurable and separately attributed; default is zero because visible spread and depth slippage are already in the fill prices. Configured flat/turnover charges are estimates, not a claim about statutory broker charges. Spread/slippage attribution is never deducted twice.
+
+## Unlimited virtual capital
+
+V3 has no daily purchase cap, capital rejection, maximum position count or finite starting-capital denominator. Exactly one lot and one filled entry per underlying/day still apply. Different stocks can be open together.
+
+Reports show gross daily purchases, currently deployed option premium, peak simultaneous deployment captured at fills, turnover, gross/realized/unrealized/net P&L, charges and execution attribution. Complete net values are withheld when open marks are unavailable. Win rate uses completed trades; profit factor uses closed net gains / absolute closed net losses. Drawdown uses recorded complete valuations and resets across unknown spans, so it is an observed lower bound where coverage is incomplete.
+
+## Start on Windows
 
 ```powershell
-python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock.txt
-# Save UPSTOX_ACCESS_TOKEN=<your private current token> in this project's .env.
+# For a fresh installation only: copy .env.example to .env and save the private token.
+# Do not overwrite an already configured .env.
 .\scripts\start-local.ps1 -Mode live -Port 8502
 ```
 
-Open **http://127.0.0.1:8502**. The independent worker uses real Upstox observations. The browser is a read-only viewer. If a token was missing when the worker started, it rereads the project's saved .env and retries; never paste the token into chat or commit it. The exact .env location is the file beside settings.py; an unsaved editor tab is not visible to Python. A private system environment variable is also supported. Restart the worker after replacing a previously loaded token.
+The current local dashboard is http://127.0.0.1:8502. The script launches hidden independent worker, native candle recorder and Streamlit processes. PID/start-time records and logs are under `data/runtime/`. It refuses to duplicate already recorded running services. Use `scripts/stop-local.ps1` to stop those specific services; databases are retained.
 
-## Today after market close
-
-The worker automatically imports today's market report after 15:30 IST. To explicitly refresh it once, stop the running worker before issuing:
+Separate terminal alternatives:
 
 ```powershell
-.\.venv\Scripts\python.exe worker.py --mode live --once --refresh-report
+.\.venv\Scripts\python.exe worker.py --mode live
+.\.venv\Scripts\python.exe minute_collector.py --strategy v3
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8502
 ```
 
-The report contains actual matching-date Upstox stock quotes across the discovered stock-option universe, previous closes, percentage changes, the closing +/-3% shortlist, nearest monthly ATM option observations, dynamic lot sizes, and actual one-minute stock/option price history for shortlisted instruments. CSV and JSON downloads are available. Raw report evidence is saved in data/market_reports/<date>.json and the live SQLite market_reports table.
+`worker.py --mode live --once` performs one cycle and exits. It does not replace a continuously running worker. Keep the machine awake and connected during market hours. The process lock prevents duplicate workers, and positions/stops survive a restart.
 
-A closing snapshot does not reconstruct all intraday stock eligibility. A stock that crossed +3% and later reversed may be absent from the closing shortlist. Closing ATM selection may differ from the ATM option that was available earlier.
-
-**A real market report is not a reconstructed fill history.** Upstox OHLCV candles do not contain historical bid/ask depth. If this worker was not collecting executable prices during today's session, verified strategy P&L is displayed as **Not recorded**, rather than assigning imaginary entries, stops, targets or profits. Existing recorded paper trades remain accessible in the separate Paper ledger view. Actual market prices are not automatically treated as executed trades.
-
-## Upstox access and market hours
-
-Obtain your own valid token via the official [OAuth flow](https://upstox.com/developer/api-documentation/authentication/) and [token documentation](https://upstox.com/developer/api-documentation/get-token/). Store UPSTOX_ACCESS_TOKEN privately in .env or your environment. Regular tokens require daily renewal according to Upstox's expiry policy. Keep the worker running before 09:15 IST to collect actual quotes and simulate the original strategy during the next session. It never calls an order-placement API.
-
-Market timings and holidays are checked through Upstox. The requested regular trading window is 09:15?15:30 IST. Default entry cutoff and square-off start are 15:20 IST. Calendar failures block entries. Holidays can also be added via MARKET_HOLIDAYS. Shortened sessions move liquidation earlier; special sessions entirely outside regular hours are skipped.
-
-If authentication is missing or rejected, the dashboard shows an explicit error and no invented market figures. Live REST authentication was verified on 26 October 2026 after the token was saved. Today's report successfully downloaded quotes for 213 F&O stocks, 34 shortlisted stock options (29 gainers / 5 losers), and 25,411 actual one-minute candles. The dashboard and real-data charts were verified against this downloaded report.
-
-## Strategy and execution
-
-- Discover all NSE equity underlyings with unexpired monthly stock options from the public daily instrument JSON. Reject index options, other exchanges, weekly contracts, missing/invalid lots, and expired contracts. Use the actual lot and tick sizes in that master. Always buy **one lot**.
-- Scan stock change against **previous session close**, never indicators. At +3% select CE, at -3% select PE. No top-N, equity-volume, concurrency, daily-loss or trade-count restriction is mandatory by default. These optional settings use 0 for disabled.
-- Select the nearest listed monthly expiry (`weekly=false`) and nearest ATM strike. If direction/ATM changes before entry, discard that contract's old reference and establish a new one. A nearest ATM contract that lacks usable liquidity is rejected; the engine does not chase arbitrary strikes or defer to a later expiry without an explicit policy.
-- The first valid option observation only arms its session-high reference. A subsequent **new trade timestamp** must have LTP strictly greater than the previously recorded high. Equality never enters. Evaluate before raising the reference. Default buffer is zero and confirmation count one. Multiple confirmation ticks hold the original breakout reference while the confirmation is pending.
-- Stock momentum must still qualify and quotes must be fresh in the same IST session. Missing, stale, repeated and out-of-order quotes cannot create entries. Both bid and ask depth must support one lot, option volume must be positive, and spread must be within the configured limit. Reference highs are still advanced on observed, rejected signals; a later entry requires a fresh breakout.
-- The virtual stop-buy fills at **visible ask-depth VWAP at evaluation**, with enough visible quantity for the entire lot. This models observation/worker delay, not an order that was resting at the exchange. No fill is clamped to an unavailable trigger. Spread and depth slippage relative to best price/mid are recorded separately.
-- Stop = actual entry VWAP minus ₹5; target = entry VWAP plus ₹5. A stop triggers on observed LTP or executable bid VWAP at/below stop. A target requires executable bid VWAP at/above target. Both sell into available bid depth. Stops latch when triggered without enough exit depth; later available bids fill the pending exit. Gaps can exceed nominal ₹5 risk. There is no synthetic guaranteed stop price.
-- V3 full-mode ticks received between worker cycles are processed in timestamp order for exits. REST snapshots cannot reconstruct unseen crossings. Never use full-session high/low to claim a post-entry stop/target hit.
-- Replay may provide unordered `interval_low`, `interval_high`, and `interval_from_ms` evidence. The interval must begin after entry and the previous observation. If both levels cross, classify stop-first, flag ambiguity, and use only an observed executable bid. When interval quote evidence is provided, the worst executable bid is used. Without an executable stop-side bid, the outcome is explicitly unresolved rather than assigning an invented conservative price. A later valid exit is flagged ambiguous. See limitations below.
-- The worker attempts square-off from 15:20. Missing/stale/insufficient bids **cannot** support an honest closing fill. Such positions remain explicitly unresolved, lose their current P&L mark, and block new-session entries while unresolved. During a later valid session the worker retries them as `SYSTEM_SAFETY`, retains their original session accounting, and updates the old summary. It never silently marks them as closed at a stale or zero price.
-
-## Capital and P&L
-
-Starting session budget is **₹200,000**. Entry spend = ask VWAP × instrument lot size + estimated entry charges. Default remaining purchase budget = ₹200,000 minus **all** entry spends that session, including closed trades. Exit proceeds do not replenish it. Entries must also fit cash available. Only one entry per underlying per day is allowed by default; a database constraint additionally prevents two open positions in the same stock.
-
-Cash available = starting budget + realized **net** P&L - open entry spend. Deployed capital is open entry spend. Realized net = exit bid VWAP × quantity - entry premium × quantity - entry charges - exit charges. Unrealized net uses current bid-side depth and estimated exit charges. Missing valuation is **unknown**, not zero profit; dashboard shows how many valuations are missing and labels totals incomplete. Spread/slippage are already embedded in fill prices and are **not subtracted twice**.
-
-`RECYCLE_CAPITAL=true` changes the entry allowance to available cash; realized losses reduce it and realized gains can increase it. `ONE_ENTRY_PER_STOCK=false` permits re-arming only after the previous trade is closed. Each entry remains exactly one lot. Accounting and exit assumptions are snapshotted per session; changing capital, recycling, fees or stop/target assumptions during that session is rejected. Historical dashboard metrics use their session's stored settings.
-
-Charges are configurable estimates: default ₹20 per order plus buy 10 basis points and sell 20 basis points of premium turnover. These are **illustrative aggregate costs**, not verified tax or Upstox brokerage schedules. Update them to your account's actual charges before interpreting net results. This project does not promise an exact contract-note calculation.
-
-## Architecture and persistence
-
-```mermaid
-flowchart LR
-  U[Upstox read-only REST + V3 full WebSocket] --> P[provider.py / feed.py]
-  P --> W[worker.py]
-  W --> E[engine.py strategy]
-  E --> R[risk.py capital]
-  E --> X[execution.py observed depth fills]
-  E --> D[(SQLite WAL / persistence.py)]
-  D --> S[app.py Streamlit viewer]
-  D --> H[Daily JSON summaries / CSV exports]
-```
-
-- `worker.py`: signal-aware independent service, per-database process lock, replay runner, redacted error logging.
-- `provider.py`: read-only HTTP allowlist, 500-instrument batches, per-endpoint rolling rate limits, bounded retry, daily instrument discovery, cached authoritative schedule, fresh stream/REST fallback.
-- `feed.py`: one V3 full-mode binary socket using the official SDK's protobuf schema, verified TLS, server ping/pong support plus client heartbeat, subscription reconciliation, reconnect backoff (up to 30 seconds), stale-data fallback. Default subscription cap 1500; additional keys use REST. Normal full-only documented limit is 2000; subscriptions in other applications count against account limits.
-- `engine.py`: exit-first position management, causal breakout evaluation, single-transaction entries and durable high references, summary generation.
-- `execution.py`, `risk.py`, `schedule.py`: testable depth/pricing, costs, capital and session decisions.
-- `persistence.py`: additive migration of the original tables; SQLite `user_version=2`, WAL, FULL synchronization, foreign keys and transactional constraints. The UI only reads trading state.
-
-Persisted tables: sessions/configuration, selected signals, contract metadata, unique market observations, entry-signal decisions, paper orders/fills and their quote evidence, trades/open positions, rejections, events, heartbeat, capital history and daily summaries. Existing history is retained. Each mode has its own DB in `data/`. Session summaries, including every executed trade, are saved in `data/summaries/<mode>/<date>.json`. Partial or unresolved summaries are labeled; they are not final completed market results. The dashboard exports trades, daily results and rejection records to CSV.
-
-Use one worker per mode/database. The worker holds a file lock; another process exits clearly. Dashboard reruns cannot place entries. Stop services before moving data. Back up SQLite with its online backup API or `scripts/backup_db.py`; copying only the main database while WAL is active can omit recent transactions. SQLite is intended for one local machine/shared local disk, not a network filesystem or multiple replicated workers. Observation history grows with activity; archive it periodically. Do not delete live databases to reset a day: session accounting resets by IST date automatically.
-
-## Tests and replay format
-
-`python -m pytest -q` runs unit, provider and full-engine integration tests. Tests cover the requested breakout/stop/target/budget/lot/duplicate/data-outage/restart/EOD/cost/accounting/ambiguity cases, plus authentication, retry, schedules, migrations, buffer/confirmation and protobuf decoding. Streamlit AppTest verifies the real dashboard against populated fixtures without contacting Upstox.
-
-`python worker.py --mode replay --replay-file <file.jsonl>` reads frames sequentially. Each line has an aware `timestamp`, `quotes` mapping, and on the first frame `equities` and `options` mappings. Use `synthetic=true` for invented fixtures. Quote keys/fields follow the normalized `DemoProvider` examples, including `ltp`, `high`, `prev_close`, `volume`, `last_trade_ms`, `quote_ms`, `bids`/`asks` arrays of `price`/`qty`. Timestamps must increase strictly. The file is never read ahead to generate a signal. Replay resumes persisted state. Use an isolated `DATA_DIR` for a different experiment or a new strategy configuration.
-
-`python scripts/generate_replay.py` regenerates the bundled synthetic fixture. No historical-depth download/backtest service is implemented; feed recordings must be supplied for historical replay. OHLC candles alone cannot verify depth, fill availability, or intra-candle order.
-
-## Docker and unattended operation
-
-Docker Compose v2.24+ is required for optional env-file support. With a running Docker engine:
+## Synthetic replay and tests
 
 ```powershell
-Copy-Item .env.example .env
-# Set WORKER_MODE=live in .env after token setup.
-docker compose config
+.\.venv\Scripts\python.exe scripts/generate_v3_replay.py
+.\.venv\Scripts\python.exe worker.py --mode replay
+.\.venv\Scripts\python.exe -m pytest -q --junitxml=artifacts/pytest-results.xml
+```
+
+Every generated frame and quote is explicitly synthetic. The fixture covers gap-up immediate pullback, continued rise/pullback, gradual qualification, puts, low premiums, strong trends, unqualified sideways stock, whipsaws, data gaps and EOD. It uses its own V3 replay ledger. Its content-hash checkpoint makes repeat runs idempotent. For a different fixture, use a fresh `DATA_DIR`; do not reset or delete a live ledger.
+
+Replay output is `data/v3_synthetic_results.json`; reviewable synthetic outputs are also in `artifacts/v3_synthetic_*`. The fixture makes 550,000 INR in gross purchases and 494,500 INR peak deployment to exercise unlimited capital. Its generated profit is a software test result, not evidence of market profitability.
+
+The tests cover both qualification references, conflicts, ATM locking/Decimal ties, ignored pre-qualification highs, CE/PE equality retests, one-tick pullbacks, rising/equal series, out-of-order/duplicate/future/stale ticks, realistic spread/depth fills, no target, 5% monotonic stops, sub-5-INR options, gap/missing-bid exits, restart/reopen, no re-entry, >2-lakh exposure, next-day reset, synthetic isolation, EOD, holidays/special sessions, source guarding and forbidden broker order paths. Earlier V2 tests remain regression coverage for the read-only archive.
+
+## Dashboard
+
+The default **V3 paper trading** page separates **Live Upstox** and **Synthetic replay**. It refreshes every five seconds and never creates trades.
+
+- Scanner: full universe, both stock percentage changes, qualification direction/reference/time, locked option, post-qualification high, pullback, frozen reference, state and data quality.
+- Positions: entry/current premium, independent highest post-entry premium, initial/current stop and movement, invested premium, executable-bid valuation, gross/net P&L, and completed-trade costs, excursions and exit reasons.
+- Analytics: cumulative closed net P&L, intraday realized/unrealized/net, stock and CE/PE performance, win rate, average win/loss, profit factor, observed drawdown, holding time, captured premium move, deployment and trailing-exit outcome distribution.
+- Timeline: chronological qualification, lock, premium high, pullback, retest, fill, trailing updates, stop/operational exit and completion events, with separate data-quality events.
+- History: persistent daily summaries and CSV/JSON exports. Synthetic downloads explicitly identify their source.
+
+## Files and persistence
+
+- `v3_config.py`: current strategy/feed/execution configuration. Old `PAPER_CAPITAL`, `STOP_POINTS`, `TARGET_POINTS` and breakout settings are not V3 rules.
+- `provider.py`, `feed.py`, `schedule.py`: reused read-only Upstox REST/V3 protobuf feed, subscriptions, reconnect, rate limiter, exact instruments, confirmed session OHLC and actual exchange schedule.
+- `v3_engine.py`, `v3_execution.py`: persistent retest state machine, Decimal execution and stop manager.
+- `v3_store.py`, `v3_analytics.py`: additive V3 schema, independent ledgers, event/fill/stop records and accounting.
+- `worker.py`, `v3_worker.py`: independent live/replay worker and export helper.
+- `app.py`, `v3_dashboard.py`: native Streamlit interface; `legacy_app.py` is the V2 archive.
+- `data/v3_live.sqlite3`, `data/v3_replay.sqlite3`: distinct WAL ledgers. Earlier `*_paper.sqlite3` files are preserved.
+- `data/v3_minute_market.sqlite3`: independent native one-minute archive. Its API refresh cadence scales to reserve quota; it can lag the market and never blocks tick execution. Bars before tracking began are flagged as backfill, and missing/forming bars are not invented.
+- `scripts/recover_legacy_positions.py`: one-time, observed-bid operational upgrade exits. It never scans or enters a legacy trade.
+
+The 4 November handover used observed bid-side `STRATEGY_UPGRADE_EXIT` fills for four still-open V2 positions. Their original history remains intact. A date/underlying lock imported from V2 prevents a second filled entry under V3 that same day.
+
+SQLite uses WAL, FULL synchronous mode, transactions, deterministic per-day stock identifiers and database uniqueness constraints. Back up a ledger online with:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/backup_db.py data/v3_live.sqlite3 data/backups/v3_live_snapshot.sqlite3
+```
+
+The destination must be a new file. Before-upgrade source and consistent V2 backups are under `artifacts/before_v3_source.zip` and `data/backups/before_v3/`.
+
+## Docker
+
+The active VM deployment is documented in [deploy/README.md](deploy/README.md).
+Public dashboard: http://132.226.187.222/momentum/ . Its four systemd services
+start at boot; the laptop workers and Windows daily-recorder task were stopped
+for this migration so the VM is the active recorder.
+
+```powershell
+docker compose config --quiet
 docker compose up --build -d
-docker compose logs -f worker
 ```
 
-The dashboard listens at http://127.0.0.1:8501. A shared `./data` volume persists records. Both services restart unless stopped. To run the complete fixture in the container: `docker compose run --rm worker python worker.py --mode replay`. After token rotation: `docker compose up -d --force-recreate worker`. `docker compose down` stops services without deleting `./data`. The dashboard container has an HTTP health check. An externally hosted instance requires your own authentication/TLS and persistent local volume; no remote cloud account was configured or deployed here.
+Compose provides independent `worker`, `collector` and `dashboard` services with persistent `./data` storage. The production worker command is explicitly live **paper** mode; no environment value can switch it to old demo trading. Docker maps localhost port 8501; change that port if another application occupies it. Stop local services before running another worker against the same ledger. Container deployment requires an installed/running Docker engine; local Windows operation is separately verified.
 
-Windows alternative: `scripts/start-local.ps1` launches hidden worker/dashboard processes using this project's virtual environment, writes logs/PIDs under `data/runtime`, and binds the dashboard to localhost. Use `-Port 8502` when 8501 is occupied; this session was launched at **http://127.0.0.1:8502**. `scripts/stop-local.ps1` stops only those recorded processes after checking their command lines. Use Windows Task Scheduler to run the start script before the session under your user account, with this project as working directory; leave the machine awake and connected. The worker sleeps outside trading hours. Daily summaries are written at square-off, at close and on later recovery. Docker daemon must be running before Compose deployment; the supplied files have been syntax-validated, but container startup was unavailable locally.
+## Verification and limits
 
-## Known limits and validation boundary
+Current checks and actual live/replay evidence are recorded in `artifacts/v3_validation_2026-11-04.json` and `artifacts/validation.md`. The final full suite and source package are delivered with this project. Authentication and V3 subscription/quote behavior were verified during the 4 November market session; all results are paper simulations. EOD and recovery edge cases are tested with controlled replay/mocks; a completed V3 live EOD session has not yet been observed during this upgrade.
 
-- Live REST authentication, NSE instrument mapping, quote retrieval, market calendar and candle retrieval were verified on 26 October 2026. The market was closed; the real WebSocket handshake, trading-hour feed behavior and live disconnect recovery still require an in-session check.
-- Feed gaps, missing depth, delisted/expired contracts after a restart and machine downtime can prevent square-off. No software can guarantee a non-fabricated pre-close fill without data. Unresolved exposures remain visible; the system does not claim overnight risk was eliminated in that case.
-- Current-book paper fills do not model queue priority, cancellations after observation, latency to an exchange, or the market impact of a real order. Stop-first ambiguity handling is conservative only where observed stop-side depth exists; otherwise it remains unresolved. REST cannot tell whether an unseen intra-poll crossing happened.
-- The worker processes live state on a configurable one-second cycle; it is not a tick-perfect exchange execution simulator. The streaming tick buffer is bounded; overflow is flagged ambiguous. Stock eligibility uses the current available equity observation, not a historically synchronized stock tick at each intra-cycle option tick.
-- Full quote rates and socket limits are enforced within this process; other applications using the same account can still exhaust shared quotas. Persistent outage errors pause entries and remove stale valuation marks. Operator attention is needed for prolonged errors or unresolved exits.
-- Estimated charges need calibration. Net reported results are simulations. No actual orders, executions, broker positions or account capital are read or changed.
+Historical candles cannot prove a premium pullback/retest sequence, historical executable depth or exact trailing-stop order. Existing `candle_backtest.py` and its earlier reports are **V2-only** research and are isolated from V3 performance. No retrospective candle-model fills are inserted into V3.
 
-Official endpoint, schema and limit references are recorded in [API_VERIFICATION.md](API_VERIFICATION.md).
+V3 historical research is visible on **Daily backtests** in the dashboard sidebar. It keeps a date-by-date history, scenario comparison, per-stock model entries/exits, qualification records, event timelines, coverage, and CSV/JSON exports. The live paper ledger remains on the V3 paper trading page.
+
+The independent `daily_recorder.py` service records each session **15 minutes after the official exchange close** (normally 15:45 IST). It persists its first catch-up date, skips confirmed holidays, retries API failures, and catches up missed dates after a restart. Missing data/unfinished model exits remain partial, with retry status visible on the page. The local startup script and Docker Compose now start this service too. It runs without a browser open. The computer must be awake with working internet and valid credentials; current contract metadata can limit catch-up after expiry.
+
+On Windows, install automatic recorder startup at user login once:
+
+```powershell
+.\scripts\install-daily-recorder.ps1
+```
+
+Task name: `UpstoxV3DailyRecorder`. It checks at user login and daily at 15:45 local Windows time (IST on this installation), without starting duplicate recorders. Remove it with `Unregister-ScheduledTask -TaskName UpstoxV3DailyRecorder -Confirm:$false`. This starts the recorder only; use `start-local.ps1` for the live worker/dashboard. It does not wake a sleeping or powered-off computer.
+
+Manual historical research remains available:
+
+```powershell
+.\.venv\Scripts\python.exe v3_candle_backtest.py --days 2026-11-05 2026-11-06
+```
+
+This downloads real one-minute stock/option candles and prior daily closes into `data/v3_historical/raw`, with dated contract metadata and confirmed exchange schedules. Each session produces `results.json`, `trades.csv`, `events.csv`, `eligibility.csv` and `coverage.csv` under its `1m` directory. Cached inputs make reruns reproducible. Run after the requested sessions have closed; current-day candle responses can change during trading.
+
+The model applies V3 qualification, locked ATM monthly contracts, pullback/retest, one lot, one entry per stock and a 5% trailing stop. Qualification uses completed stock closes; intrabar-only threshold touches are disclosed separately. It reports three separate option scenarios: open-high-low-close, open-low-high-close, and completed closes only. The first two assume a continuous path within each candle; they are sensitivity scenarios, not guaranteed bounds. Default execution prices include an adverse allowance of two actual contract ticks per side plus configured estimated charges. Historical liquidity filters cannot be verified. Missing traded-minute intervals and unresolved exits remain explicit. Research results do not change the live ledger or resolve missed live exits. The 5/6 November report and raw-data bundle are in `artifacts/v3_historical_2026-11-05_2026-11-06.md` and the matching ZIP.
+
+Paper fills do not reproduce queue priority, exchange latency, cancellation after observation or real market impact. Feed/PC outages can prevent an observed EOD fill; such exposure is flagged unresolved rather than claimed flat. A later valid session uses documented safety exits before new entries. Missing/stale/invalid premium data and incomplete valuations are explicit in the dashboard. Streaming buffers are bounded and overflow is logged. Other applications share the account's connection/API limits. The native archive reserves API quota rather than claiming every contract is polled every minute. Tokens remain in private `.env`; authentication errors are explicit and token renewal is external.
+
+## Official references checked
+
+- [Full quotes V3](https://upstox.com/developer/api-documentation/get-full-market-quote-v3/): previous close, session OHLC, timestamps and five-level books; batches up to 500.
+- [Market Data Feed V3](https://upstox.com/developer/api-documentation/v3/get-market-data-feed/): binary/protobuf full mode, subscription limits and heartbeat behavior.
+- [Instrument master](https://upstox.com/developer/api-documentation/instruments/): underlying, monthly contracts, expiry, exchange lot/tick metadata.
+- [Rate limits](https://upstox.com/developer/api-documentation/rate-limiting/): standard read endpoints use per-API/user rolling limits; local throttling cannot account for another app.
+- [Market timings](https://upstox.com/developer/api-documentation/get-market-timings/) and [holidays](https://upstox.com/developer/api-documentation/get-market-holidays/): actual NSE/NFO trading windows, holiday closures and special open windows.

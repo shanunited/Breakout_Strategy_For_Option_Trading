@@ -22,6 +22,8 @@ def normalize_stream(key, item, timestamp):
     levels = (market.get('marketLevel') or {}).get('bidAskQuote') or []
     price, close = float(ltpc.get('ltp') or 0), float(ltpc.get('cp') or 0)
     return dict(key=key, ltp=price, high=float(daily.get('high') or 0),
+                open=float(daily.get('open') or 0),low=float(daily.get('low') or 0),
+                close=float(daily.get('close') or 0),session_ms=int(daily.get('ts') or 0),
                 prev_close=close, pct=100*(price-close)/close if close>0 else 0,
                 volume=int(market.get('vtt') or 0), last_trade_ms=int(ltpc.get('ltt') or 0),
                 quote_ms=int(timestamp or 0), source='upstox_websocket_v3',
@@ -82,7 +84,7 @@ class V3Feed:
             self.last_message = time.monotonic()
             for key,item in (message.get('feeds') or {}).items():
                 q = normalize_stream(key,item,message.get('currentTs'))
-                if q['ltp']<=0 or q['high']<=0 or not q['quote_ms']:
+                if q['ltp']<=0 or not q['quote_ms']:
                     continue
                 previous=self.cache.get(key)
                 if previous and q['quote_ms']<previous['quote_ms']:

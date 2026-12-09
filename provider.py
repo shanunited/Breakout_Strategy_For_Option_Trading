@@ -10,7 +10,7 @@ import requests
 import threading
 from urllib.parse import urlparse, quote
 import re
-from schedule import from_api
+from schedule import from_api,official_schedule
 from settings import DEFAULTS
 from settings import IST
 
@@ -104,7 +104,7 @@ class UpstoxProvider:
     def request(self, url, params=None):
         """Strict read-only endpoint allowlist. Never echo response bodies or URLs."""
         path = urlparse(url).path
-        candle_path = re.fullmatch(r'/v3/historical-candle/(?:intraday/)?[^/]+/(?:minutes|days)/1(?:/\d{4}-\d{2}-\d{2}/\d{4}-\d{2}-\d{2})?',path)
+        candle_path = re.fullmatch(r'/v3/historical-candle/(?:intraday/)?[^/]+/(?:minutes/(?:1|5|15)|days/1)(?:/\d{4}-\d{2}-\d{2}/\d{4}-\d{2}-\d{2})?',path)
         allowed = path in {'/v3/market-quote/quotes', '/v3/feed/market-data-feed/authorize', '/v2/market/holidays'} or bool(re.fullmatch(r'/v2/market/timings/\d{4}-\d{2}-\d{2}',path)) or bool(candle_path)
         if urlparse(url).netloc != 'api.upstox.com' or not allowed:
             raise MarketDataError('Read-only market-data endpoint required')
@@ -144,20 +144,23 @@ class UpstoxProvider:
         if day not in self._schedule_cache:
             timings = self.request(f'https://api.upstox.com/v2/market/timings/{day.isoformat()}')
             holidays = self.request('https://api.upstox.com/v2/market/holidays')
-            self._schedule_cache = {day: from_api(day,timings or [],holidays or [],self.c.holidays)}
+            parse=official_schedule if getattr(self.c,'honor_special_sessions',False) else from_api
+            self._schedule_cache = {day: parse(day,timings or [],holidays or [],self.c.holidays)}
         return self._schedule_cache[day]
 
-    def candles(self, key, day, unit='minutes', from_day=None):
+    def candles(self, key, day, unit='minutes', from_day=None, interval=1):
         """Real V3 OHLCV only; these records never imply historical depth/fills."""
         if unit not in {'minutes','days'}:
             raise ValueError('Unsupported candle unit')
+        if interval not in {1,5,15} or (unit=='days' and interval!=1):
+            raise ValueError('Supported candle intervals: 1, 5 or 15 minutes; 1 day')
         today=datetime.now(IST).date()
         instrument=quote(key,safe='')
         if day==today and unit=='minutes' and from_day is None:
-            url=f'https://api.upstox.com/v3/historical-candle/intraday/{instrument}/minutes/1'
+            url=f'https://api.upstox.com/v3/historical-candle/intraday/{instrument}/minutes/{interval}'
         else:
             beginning=from_day or day
-            url=f'https://api.upstox.com/v3/historical-candle/{instrument}/{unit}/1/{day.isoformat()}/{beginning.isoformat()}'
+            url=f'https://api.upstox.com/v3/historical-candle/{instrument}/{unit}/{interval}/{day.isoformat()}/{beginning.isoformat()}'
         data=self.request(url) or {}
         result=[]
         for row in data.get('candles',[]):
@@ -203,6 +206,12 @@ class UpstoxProvider:
                 or item.get("underlying_type") != "EQUITY" or item.get('weekly') is not False):
                 continue
             try:
+                if getattr(self.c,'require_exact_instrument_metadata',False):
+                    from math import isfinite
+                    raw_tick=float(item.get('tick_size') or 0)
+                    raw_lot=float(item.get('lot_size') or 0)
+                    if not isfinite(raw_tick) or raw_tick<=0 or not isfinite(raw_lot) or raw_lot<=0 or not raw_lot.is_integer():
+                        continue
                 expiry = expiry_date(item["expiry"])
                 if expiry < today or not item.get("underlying_key"):
                     continue
@@ -236,6 +245,11 @@ class UpstoxProvider:
         keys = list(dict.fromkeys(k for k in keys if k))
         if self.stream:
             result.update(self.stream.quotes(keys, self.c.max_quote_age))
+        if getattr(self.c,'require_session_open',False):
+            # A daily session open is essential to V3 qualification. Ask REST when
+            # the stream has not supplied its daily OHLC, rather than guessing it.
+            result={key:q for key,q in result.items() if not key.startswith('NSE_EQ|') or
+                    (q.get('open',0)>0 and q.get('session_ms',0)>0 and q.get('prev_close',0)>0)}
         missing = [k for k in keys if k not in result]
         due = [k for k in missing if time.monotonic()-self._rest_at.get(k,-1e12)>=self.c.poll_seconds]
         for start in range(0,len(due),500):

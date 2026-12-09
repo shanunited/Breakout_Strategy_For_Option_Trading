@@ -8,10 +8,14 @@ files=[]
 for pattern in ('*.py','*.md','requirements*.txt','pytest.ini','Dockerfile','docker-compose.yml','.env.example','.gitignore','.dockerignore'):
     files.extend(root.glob(pattern))
 for directory in ('scripts','tests','examples','.streamlit'):
-    files.extend(p for p in (root/directory).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
-for name in ('validation.md','pytest-results.xml'):
+    files.extend(p for p in (root/directory).rglob('*') if p.is_file() and '__pycache__' not in p.parts
+                 and p.name!='secrets.toml' and not p.name.startswith('.env'))
+for name in ('validation.md','validation_v2_archive.md','pytest-results.xml'):
     p=root/'artifacts'/name
     if p.exists():files.append(p)
+files.extend((root/'artifacts').glob('candle_backtest_*.md'))
+files.extend((root/'artifacts').glob('v3_*.json'))
+files.extend((root/'artifacts').glob('v3_*.csv'))
 output.parent.mkdir(exist_ok=True)
 with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as archive:
     for path in sorted(set(files)):
