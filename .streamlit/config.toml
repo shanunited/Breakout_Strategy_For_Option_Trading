@@ -1,28 +1,39 @@
+[client]
+# Hide developer-only toolbar items (Deploy, rerun, settings) for dashboard viewers.
+toolbarMode = "viewer"
+
 [theme]
 base = "dark"
-primaryColor = "#60A5FA"
-backgroundColor = "#0B1120"
-secondaryBackgroundColor = "#141F33"
-textColor = "#E5EDF8"
-borderColor = "#29384E"
+primaryColor = "#5B8DEF"
+backgroundColor = "#070B14"
+secondaryBackgroundColor = "#111A2B"
+textColor = "#E6EDF7"
+linkColor = "#8DB4FF"
+borderColor = "#1E2A40"
 greenColor = "#34D399"
 redColor = "#F87171"
-font = "sans-serif"
+orangeColor = "#FBBF24"
+blueColor = "#60A5FA"
+violetColor = "#A78BFA"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap, monospace"
 baseFontSize = 15
-headingFontSizes = ["32px", "24px", "20px", "18px", "16px", "14px"]
+headingFontSizes = ["30px", "22px", "18px", "16px", "15px", "14px"]
 headingFontWeights = [700, 650, 600, 600, 500, 500]
-baseRadius = "10px"
-buttonRadius = "8px"
+baseRadius = "12px"
+buttonRadius = "9px"
 showWidgetBorder = true
 showSidebarBorder = true
-paddingTop = "1.5rem"
+paddingTop = "1.25rem"
 paddingBottom = "3rem"
-dataframeHeaderBackgroundColor = "#19263D"
-dataframeHeaderTextColor = "#E5EDF8"
-chartCategoricalColors = ["#60A5FA", "#34D399", "#F87171", "#C4B5FD"]
+dataframeHeaderBackgroundColor = "#152036"
+dataframeHeaderTextColor = "#C9D5E8"
+dataframeBorderColor = "#1E2A40"
+chartCategoricalColors = ["#5B8DEF", "#34D399", "#F87171", "#A78BFA", "#FBBF24", "#22D3EE"]
 
 [theme.sidebar]
-backgroundColor = "#080F1C"
-secondaryBackgroundColor = "#141F33"
-paddingTop = "1.5rem"
+backgroundColor = "#060A12"
+secondaryBackgroundColor = "#111A2B"
+borderColor = "#18223A"
+paddingTop = "1.25rem"
 paddingBottom = "1.5rem"

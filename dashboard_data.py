@@ -29,7 +29,9 @@ def number(value):
 
 def money(value):
     value = number(value)
-    return 'Not available' if value is None else f'₹{value:,.2f}'
+    if value is None:
+        return 'Not available'
+    return f'-₹{-value:,.2f}' if value < 0 else f'₹{value:,.2f}'
 
 
 def exit_reason(value):
