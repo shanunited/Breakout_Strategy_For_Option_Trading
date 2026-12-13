@@ -8,13 +8,13 @@ import streamlit as st
 
 from daily_history import catalogue, read_result
 from dashboard_data import archive, dates, detailed_day, money, number, reconciliation, totals, trade_details
-from dashboard_widgets import download, json_download, table
+from dashboard_widgets import download, json_download, page_header, table
 from settings import IST
 from v3_config import V3_DEFAULTS
 from v3_store import reader
 
-st.title('Detailed Report')
-st.caption('Trade records, performance, market data, diagnostics, and downloads in one place.')
+page_header('Detailed Report','Trade records, performance, market data, diagnostics, and downloads in one place.',
+            'READ-ONLY RECORDS',':material/lock:','gray')
 
 
 @st.cache_data(ttl=10,max_entries=16,show_spinner=False)
@@ -42,21 +42,23 @@ def numeric(records,columns):
 
 def report():
     root=V3_DEFAULTS.data_dir
-    source=st.selectbox('Report source',['Live paper ledger','Synthetic test replay'],key='report_source')
+    with st.container(horizontal=True,key='filter_bar'):
+        source=st.selectbox('Report source',['Live paper ledger','Synthetic test replay'],key='report_source')
+        day_slot=st.empty()
     synthetic=source=='Synthetic test replay'
     if synthetic:st.warning('SYNTHETIC TEST REPLAY · Generated test prices; these are not live market results.')
     path=root/('v3_replay.sqlite3' if synthetic else 'v3_live.sqlite3')
     choices=list(dict.fromkeys([datetime.now(IST).date().isoformat()]+dates(path)))
-    day=st.selectbox('Report date',choices,key='report_day')
+    day=day_slot.selectbox('Report date',choices,key='report_day')
     data=load(str(path),day);state=data['metrics'];stats=totals(data['trades'],recorded=bool(data['session']))
-    with st.expander('A. Trade Details'):
+    with st.expander('A. Trade Details',icon=':material/receipt_long:'):
         st.caption('Blank fields were not recorded. No missing exit or valuation is inferred.')
         table(trade_details(data),'Full paper trade details including contract, prices, stops, charges and reasons')
         if stats['unknown']:st.warning(f"{stats['unknown']} trade(s) have unresolved execution or valuation data.")
         table(data['trails'],'Every saved trailing-stop update')
         table(data['fills'],'Original buy and sell fills with execution cost attribution')
         table(data['trades'],'Original trade ledger including favorable and adverse excursions')
-    with st.expander('B. Performance Analytics'):
+    with st.expander('B. Performance Analytics',icon=':material/insights:'):
         st.caption(f"Realized net: {money(stats['realized'])} · Winners: {stats['wins']} · Losers: {stats['losses']} · Eligible completed trades: {stats['eligible']}. Unresolved trades are excluded.")
         daily=numeric(data['daily'],['realized','net','gross_purchases','deployed','peak_deployed','turnover','unrealized'])
         if not daily.empty:
@@ -81,7 +83,7 @@ def report():
             st.line_chart(h,x='Time',y=['realized','unrealized','net'],alt='Recorded realized and marked results with gaps left unknown')
             st.line_chart(h,x='Time',y=['deployed','gross_purchases'],alt='Deployed premium and cumulative purchases')
         st.caption('Observed drawdown resets across unknown spans and can understate true drawdown. Cost attribution is included in fill prices and is never deducted twice.')
-    with st.expander('C. Market Scanner'):
+    with st.expander('C. Market Scanner',icon=':material/radar:'):
         term=st.text_input('Find scanner stock',key='report_scanner_search').upper().strip()
         labels={'symbol':'Stock','previous_close':'Previous close','session_open':"Today's open",'ltp':'Stock price',
                 'change_previous':'Change vs previous close %','change_open':'Change vs open %','qualification_reference':'Qualification reason',
@@ -91,7 +93,7 @@ def report():
         table([{label:s.get(key) for key,label in labels.items()} for s in data['scanner'] if not term or term in s['symbol'].upper()],
               'Full technical scanner, qualification and locked option state')
         st.caption(f"{data['locks']} earlier-strategy entry lock(s) apply. Direction and contract selection cannot be changed by this dashboard.")
-    with st.expander('D. Execution Timeline'):
+    with st.expander('D. Execution Timeline',icon=':material/timeline:'):
         symbols={s['underlying_key']:s['symbol'] for s in data['setups']}
         if symbols:
             key=st.selectbox('Stock timeline',list(symbols),format_func=symbols.get,key='report_timeline_stock')
@@ -99,7 +101,7 @@ def report():
             table(events,'Chronological qualification, pullback, retest, entry, stop and exit transitions')
             download(events,f'v3_{day}_{symbols[key]}_timeline.csv','report_timeline_csv')
         else:st.info('No state transitions are saved for this date.')
-    with st.expander('E. System Health'):
+    with st.expander('E. System Health',icon=':material/monitor_heart:'):
         hb=data['heartbeat'];last=hb.get('timestamp');error=hb.get('last_error') or ''
         try:age=(datetime.now(IST)-datetime.fromisoformat(last)).total_seconds()
         except (TypeError,ValueError):age=None
@@ -134,7 +136,7 @@ def report():
                 beat=db.execute('SELECT * FROM heartbeat WHERE id=1').fetchone()
                 table([dict(beat)] if beat else [],'Minute collector heartbeat')
                 table(coverage,'Minute archive retrieval coverage and errors')
-    with st.expander('F. Historical Backtest Diagnostics'):
+    with st.expander('F. Historical Backtest Diagnostics',icon=':material/query_stats:'):
         records,errors=history_index(str(root/'v3_historical'))
         if errors:st.warning('; '.join(errors))
         if records:
@@ -153,7 +155,7 @@ def report():
             for name in ['trades','events','eligibility','coverage']:download(saved[name],f'v3_{hday}_historical_{name}.csv','report_hist_'+name)
             json_download(saved,f'v3_{hday}_historical.json','report_hist_json')
         else:st.info('No historical backtest reports are saved yet.')
-    with st.expander('G. Archive and Downloads'):
+    with st.expander('G. Archive and Downloads',icon=':material/download:'):
         st.write('V3 exports · '+('synthetic test replay' if synthetic else 'live paper ledger'))
         label={'trading_mode':'SYNTHETIC_REPLAY' if synthetic else 'LIVE_MARKET_PAPER','synthetic':synthetic}
         for name in ['trades','setups','events','history','fills','trails','daily']:
