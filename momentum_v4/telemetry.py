@@ -1,13 +1,22 @@
 """Bounded asynchronous research writer; trade durability stays in engine SQLite."""
 import json,queue,sqlite3,threading,time,shutil,os
+from math import isfinite
 from pathlib import Path
 
+def minimum_free_bytes():
+    gib=float(os.getenv('V4_MIN_FREE_DISK_GIB','1'))
+    if not isfinite(gib) or gib<0:raise ValueError('V4_MIN_FREE_DISK_GIB must be finite and non-negative')
+    return int(gib*1024**3)
+
 class Recorder:
-    def __init__(self,path,maxsize=5000,max_bytes=512*1024*1024,min_free=8*1024**3):
+    def __init__(self,path,maxsize=5000,max_bytes=512*1024*1024,min_free=None,run_id=None):
         self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True)
-        self.queue=queue.Queue(maxsize);self.dropped=0;self.error='';self.max_bytes=max_bytes;self.min_free=min_free
+        self.queue=queue.Queue(maxsize);self.dropped=0;self.error='';self.max_bytes=max_bytes;self.min_free=minimum_free_bytes() if min_free is None else min_free
         self.stop=threading.Event();self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
+        self.run_id=run_id
+        self.written=0
     def emit(self,kind,**data):
+        if self.run_id:data.setdefault('run_id',self.run_id)
         try:self.queue.put_nowait((kind,time.time_ns(),data));return True
         except queue.Full:self.dropped+=1;return False
     def run(self):
@@ -29,7 +38,8 @@ class Recorder:
                     healthy=size<self.max_bytes and shutil.disk_usage(self.path.parent).free>=self.min_free
                     self.error='' if healthy else 'CAPTURE_STORAGE_LIMIT: research recording stopped; coverage incomplete'
                 if healthy:
-                    c.executemany('INSERT INTO records(kind,wall_ns,payload) VALUES(?,?,?)',[(k,w,json.dumps(d,default=str)) for k,w,d in batch]);c.commit()
+                    c.executemany('INSERT INTO records(kind,wall_ns,payload) VALUES(?,?,?)',[(k,w,json.dumps(d,default=str,separators=(',',':'))) for k,w,d in batch]);c.commit()
+                    self.written+=len(batch)
                 else:self.dropped+=len(batch)
             c.close()
         except Exception as e:self.error=type(e).__name__

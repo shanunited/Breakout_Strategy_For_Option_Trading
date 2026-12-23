@@ -1,8 +1,8 @@
 Momentum Retest V4 — simplified implementation
 
 Scope
-Only active positions use the immediate trade-event queue. The frozen deployed
-V3 engine retains periodic stock scanning, option locking, retests and entries.
+Only active positions use the immediate trade-event queue. The Production V3 strategy dependency retains periodic stock scanning,
+option locking, retests and entries. No separate Frozen V3 engine is run.
 No volume-triggered processing, additional control engines or real orders.
 The vendor directory is byte-for-byte frozen with baseline_manifest.json.
 V3 already buffers intermediate updates. Its one-second cycle can delay an
@@ -38,7 +38,7 @@ remain unchanged; faster decisions need not imply improved simulated prices.
 Storage
 State: /var/lib/upstox-momentum-v4
 Logs: systemd journal, rate-limited by the units
-Research cap: 512 MiB; free-space floor: 8 GiB. Research stops and new entries
+Research cap: 512 MiB; free-space floor: 1 GiB (V4_MIN_FREE_DISK_GIB). Research stops and new entries
 are gated when limits are reached. Active position management continues.
 No production history is changed and no automatic historical-file deletion runs.
 Queue overflow and archive drops remain explicit and invalidate coverage claims.
@@ -53,8 +53,13 @@ has no complete receipt-timed raw event trace. Independent-feed coverage and
 entry differences are disclosed. No synthetic performance enters live ledgers.
 
 Access from Windows
+Public URL: https://momentum.abhijeetgosavi.in/v3v4comparison/
+The Nginx location snippet proxies only this prefix to the V4 dashboard.
+Production V3 remains at the domain root. The V4 dashboard runs with
+server.baseUrlPath=v3v4comparison; its worker is independent of this setting.
+Optional private SSH access:
 ssh -i C:\Users\shant\Downloads\ssh-key-2026-10-05.key -N -L 8504:127.0.0.1:8504 ubuntu@132.226.187.222
-Then open http://127.0.0.1:8504 . No V3/OI/Nginx changes are needed.
+Then open http://127.0.0.1:8504/v3v4comparison/ .
 
 Verification
 Run the isolated tests: python -m pytest tests -q
@@ -82,3 +87,55 @@ sudo systemctl disable --now upstox-momentum-v4-worker upstox-momentum-v4-dashbo
 Preserve /var/lib/upstox-momentum-v4 and all unresolved positions for audit.
 Stopping V4 does not close paper positions or prove they exited. Production
 V3/OI require no restart. No source deletion or history cleanup is necessary.
+
+Paper experiment activation: 10 December 2026
+The V4-only systemd override enables --paper and the V4 config records feed/resource
+approval. Both persist across reboot. Production V3/OI units and source are unchanged.
+The experiment began mid-session at 13:18 IST; earlier V3 entries are outside paired
+coverage. Matching contracts may still have different qualification and entry prices.
+Never attribute their whole P&L difference to exit-processing speed alone.
+
+Memory and event ordering
+Record-only mode retains the latest quote cache, with no scanner tick history.
+Paper scan buffers are bounded at 256 samples per instrument and 8192 globally.
+Active-position prices go to the 4096-item priority queue, not duplicate scan buffers.
+The periodic scanner cannot advance an active trade past queued high/breach events.
+SQLite write failures retain the failed event ahead of later events for retry.
+Overflows, scan drops, archive faults and low disk block entries; risk handling continues.
+Raw high-frequency data is archived only while a V4 position is active. Scanner state,
+entry conditions and fills stay durable without duplicating raw tick observations.
+
+Recorded evidence
+Each active event links to a trade ID and run ID: broker tick timestamp, last-trade
+timestamp, local receipt/decode/queue/evaluation/commit times, premium highs, before/after
+stop levels, observed breaches and executions. Fill quotes retain bid/ask depth.
+Broker timestamp to receipt is an age estimate, not pure NSE-to-VM transport latency.
+Receipt-to-decision excludes final SQLite commit; commit time is reported separately.
+The dashboard bounds its display to 30000 accepted events for the selected date;
+complete captured history remains in telemetry.sqlite3 up to the declared storage cap.
+
+Checks (use the VM virtual environment and V4 environment variables)
+python -m pytest tests -q
+python preflight.py --seconds 30
+python validate_live.py --day YYYY-MM-DD --output /var/lib/upstox-momentum-v4/audit.json
+The preflight is a short read-only aggregate option-feed check, not a trading engine.
+The audit checks lot sizes, full-depth VWAP fills, monotonic 5% stops and protected PIDs.
+Tests use isolated synthetic ledgers; saved real-feed replay is explicitly offline.
+
+11 December 2026: user requested V4 resume with approximately 7.7 GiB free.
+V4_MIN_FREE_DISK_GIB=1 is persisted in the V4-only config. Worker and recorder
+use the same threshold. The 512 MiB research cap and other guards remain enabled.
+The prior storage fault and dropped-record count are preserved in the deployment
+backup; restarting V4 resumes recording without fabricating the missing interval.
+
+18 December 2026: session-opening deadlines
+Production V3 prepares contracts and stock subscriptions five minutes before the
+confirmed session opening; its closed-market wait is capped at that opening.
+V4 forces its first scan when the confirmed session opens, independent of its
+previous periodic scan deadline. Its short queue waits also respect the opening.
+The regular target is 09:15:00 IST; official holidays and special sessions remain
+authoritative. CPU scheduling, network and data readiness still affect observed lag.
+V4 records opening_cycle plus opening_target_at, opening_cycle_started_at and
+opening_lag_ms in health. V3 logs the equivalent OPENING_CYCLE fields.
+worker_clock.py is independently deployed beside each worker. The vendor files
+and baseline_manifest.json are unchanged; no trading rule was changed by this fix.

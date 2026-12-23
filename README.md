@@ -4,7 +4,33 @@ Same-timestamp cross-instrument observations use instrument-key order as a deter
 
 This application uses real Upstox data for **paper trading only**. It cannot send broker orders: its HTTP gateway accepts only allowlisted GET market-data paths. The SDK is used solely for the official feed protobuf. No order API object is instantiated.
 
-V3 is the default worker. The dashboard has exactly three pages: **Overview**, **Backtest Results**, and **Detailed Report**. Overview shows realized net P&L, completed trades, win rate, and a six-column entry/exit table. Backtest Results keeps each historical scenario separate. Scanner data, analytics, execution timelines, health, diagnostics, downloads, synthetic test replay and the expandable V2 archive are inside Detailed Report. Earlier V2 records do not describe the V3 strategy or populate its ledger.
+V3 is the default worker. The dashboard has exactly three pages: **Overview**, **Backtest Results**, and **Detailed Report**. Overview shows peak capital used, realized net P&L, profit relative to peak capital, completed trades, win rate, and a six-column entry/exit table. Backtest Results keeps each historical scenario separate. Scanner data, analytics, execution timelines, health, diagnostics, downloads, synthetic test replay and the expandable V2 archive are inside Detailed Report. Earlier V2 records do not describe the V3 strategy or populate its ledger.
+
+Current public dashboard: https://momentum.abhijeetgosavi.in/ . The independent
+V3/V4 comparison is at https://momentum.abhijeetgosavi.in/v3v4comparison/ .
+The interactive offline architecture guide is [docs/v3-system-design.html](docs/v3-system-design.html).
+
+## Opening schedule and recorded data
+
+The regular-session opening target is 09:15:00 IST. V3 prepares contracts and
+stock subscriptions five minutes before the confirmed opening. Closed-market
+waits cannot cross that opening and recheck each second in the final minute.
+V4 forces the first session scan even if its periodic deadline is later. Both
+workers record actual opening-cycle timing; holidays and special sessions still
+use the confirmed exchange calendar. This is a scheduling target, not a hard
+real-time guarantee of quote arrival or completed processing.
+
+Quarantined references preserve their original entries without claiming an exit
+and do not block new trades on later dates. Candle-based recovered reports are
+shown separately from the live paper ledger by `recovered_paper.py`; their data
+files remain private under `data/v3_recovered/`. Peak capital includes overlapping
+and carried positions, with quarantine ending that reference's exposure.
+
+The [pre-open diagnostic](research/preopen-diagnostic/README.md) is a separate
+Linux evidence collector. It cannot place trades and is not a second strategy.
+It reads Protobuf fields directly; the V3/V4 trading callbacks still use
+`MessageToDict` before normalizing and queueing quotes. Greek-history capture
+and a replacement direct-Protobuf trading decoder have not been activated.
 
 ## Isolated V4 implementation
 
@@ -82,7 +108,11 @@ The tests cover both qualification references, conflicts, ATM locking/Decimal ti
 
 ## Dashboard
 
-The default **V3 paper trading** page separates **Live Upstox** and **Synthetic replay**. It refreshes every five seconds and never creates trades.
+The default three-page interface reads persisted records and never creates
+trades. Overview refreshes every ten seconds; Backtest Results refreshes every
+thirty seconds. Detailed Report contains diagnostics, exports and the explicitly
+labelled synthetic replay. `v3_dashboard.py` retains the earlier diagnostic view;
+it is not the default navigation entry point.
 
 - Scanner: full universe, both stock percentage changes, qualification direction/reference/time, locked option, post-qualification high, pullback, frozen reference, state and data quality.
 - Positions: entry/current premium, independent highest post-entry premium, initial/current stop and movement, invested premium, executable-bid valuation, gross/net P&L, and completed-trade costs, excursions and exit reasons.
@@ -115,7 +145,7 @@ The destination must be a new file. Before-upgrade source and consistent V2 back
 ## Docker
 
 The active VM deployment is documented in [deploy/README.md](deploy/README.md).
-Public dashboard: http://132.226.187.222/momentum/ . Its four systemd services
+Public dashboard: https://momentum.abhijeetgosavi.in/ . Its four V3 systemd services
 start at boot; the laptop workers and Windows daily-recorder task were stopped
 for this migration so the VM is the active recorder.
 
@@ -132,7 +162,9 @@ Current checks and actual live/replay evidence are recorded in `artifacts/v3_val
 
 Historical candles cannot prove a premium pullback/retest sequence, historical executable depth or exact trailing-stop order. Existing `candle_backtest.py` and its earlier reports are **V2-only** research and are isolated from V3 performance. No retrospective candle-model fills are inserted into V3.
 
-V3 historical research is visible on **Daily backtests** in the dashboard sidebar. It keeps a date-by-date history, scenario comparison, per-stock model entries/exits, qualification records, event timelines, coverage, and CSV/JSON exports. The live paper ledger remains on the V3 paper trading page.
+V3 historical research is visible on **Backtest Results** in the dashboard
+sidebar, with advanced diagnostics and exports in **Detailed Report**. Scenario
+results remain separate from the live paper ledger shown on **Overview**.
 
 The independent `daily_recorder.py` service records each session **15 minutes after the official exchange close** (normally 15:45 IST). It persists its first catch-up date, skips confirmed holidays, retries API failures, and catches up missed dates after a restart. Missing data/unfinished model exits remain partial, with retry status visible on the page. The local startup script and Docker Compose now start this service too. It runs without a browser open. The computer must be awake with working internet and valid credentials; current contract metadata can limit catch-up after expiry.
 

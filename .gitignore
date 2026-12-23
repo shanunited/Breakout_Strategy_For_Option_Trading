@@ -1,4 +1,4 @@
-﻿.env
+.env
 .venv/
 .env.*
 !.env.example
@@ -26,3 +26,12 @@ IP (1).txt
 momentum_v4/recorded-replay-results.json
 momentum_v4/test-results.xml
 *.tar.gz
+
+# Local previews and generated exports stay on the workstation.
+output/
+_local_preview.py
+# Pre-open diagnostics retain private captures outside source control.
+research/preopen-runs/
+research/latency_*/
+deploy/local-ui-preview/preview-manifest.json
+deploy/local-ui-preview/preview-process.json

@@ -2,12 +2,16 @@
 
 Application directory: `/opt/upstox-momentum` on `ubuntu@132.226.187.222`.
 
-Public test URL: `http://132.226.187.222/momentum/` (HTTP port 80).
-Daily results: `http://132.226.187.222/momentum/daily-backtests`.
-Streamlit listens on port 8502 with `server.baseUrlPath=momentum`. The VM's
-cloud network currently blocks direct external connections to port 8502.
-Nginx forwards the `/momentum/` path through the already-open port 80, including
-WebSocket upgrades. Existing domain-based Nginx sites remain separate.
+Public dashboard: `https://momentum.abhijeetgosavi.in/`.
+Daily results: `https://momentum.abhijeetgosavi.in/daily-backtests`.
+Detailed report: `https://momentum.abhijeetgosavi.in/detailed-report`.
+Streamlit listens on port 8502. The active domain-based Nginx site proxies its
+root path to that dashboard, including WebSocket upgrades. The older direct-IP
+`/momentum/` configuration remains in the historical installer; do not apply it
+over the active HTTPS site without reviewing the intended route.
+
+The independent V4 comparison uses loopback port 8504 and the public prefix
+`/v3v4comparison/`; see `momentum_v4/OPERATIONS.txt` and its Nginx snippet.
 
 Four systemd services are enabled at boot and restart after process failure:
 
@@ -19,7 +23,7 @@ Four systemd services are enabled at boot and restart after process failure:
 ```bash
 sudo systemctl status upstox-momentum-{dashboard,worker,collector,recorder}
 sudo journalctl -u upstox-momentum-worker -n 30 --no-pager
-curl http://127.0.0.1:8502/momentum/_stcore/health
+curl http://127.0.0.1:8502/_stcore/health
 ```
 
 Credentials are in the private `/opt/upstox-momentum/.env` (mode 600). The
@@ -45,3 +49,15 @@ against a stale copy of the migrated ledger.
 starting them until the consistent data snapshot has been restored. The
 Nginx file is `nginx-momentum.conf`; install it in `sites-available`, link it
 from `sites-enabled`, validate with `sudo nginx -t`, then reload Nginx.
+
+## Opening timing
+
+The operational clock helpers are `worker_clock.py` and the independent copy
+under `momentum_v4/`. V3 warms its universe and subscriptions five minutes before
+the official session and caps its wait at the opening. V4 forces an opening scan.
+V3 logs `OPENING_PREPARED` and `OPENING_CYCLE`; V4 records `opening_cycle` and
+the opening timestamps/lag in its health JSON. Test with
+`python -m pytest tests/test_worker_opening.py -q`.
+
+The V4 vendor baseline remains byte-pinned and is not replaced by the later
+Production V3 scheduler or quarantine changes. Both systems own separate ledgers.

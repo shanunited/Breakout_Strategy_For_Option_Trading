@@ -60,7 +60,7 @@ def test_overview_exact_metrics_table_and_no_synthetic_leak(tmp_path,monkeypatch
     replay(generate(tmp_path/'fixture.jsonl'),cfg)
     at=AppTest.from_file(Path('app.py').resolve(),default_timeout=45).run()
     assert not at.exception
-    assert [m.label for m in at.metric]==['Realized Net P&L','Completed Trades','Win Rate']
+    assert [m.label for m in at.metric]==['Peak capital used','Realized Net P&L','Profit %','Completed Trades','Win Rate']
     assert at.metric[0].value=='Not available'
     assert len(at.dataframe)==1 and at.dataframe[0].value.empty
     assert not at.segmented_control and not at.tabs
@@ -77,8 +77,9 @@ def test_overview_matches_ledger_filters_and_unresolved_warning(tmp_path,monkeyp
     at.selectbox(key='overview_day').set_value(day).run()
     assert not at.exception
     data=detailed_day(cfg.db_path('live'),day);expected=totals(data['trades'])
-    assert len(at.metric)==3 and at.metric[1].value==str(expected['completed'])
-    assert at.metric[0].value==f"₹{expected['realized']:,.2f}"
+    metrics={m.label:m.value for m in at.metric}
+    assert len(at.metric)==5 and metrics['Completed Trades']==str(expected['completed'])
+    assert metrics['Realized Net P&L']==f"₹{expected['realized']:,.2f}"
     assert len(at.warning)==1 and 'Complete daily P&L is unavailable' in at.warning[0].value
     assert at.dataframe[0].value.shape==(8,6)
     at.selectbox(key='overview_status').set_value('Unresolved').run()
@@ -113,7 +114,7 @@ def test_backtest_scenarios_separate_and_never_counted_as_live(tmp_path,monkeypa
     value['trades']=[dict(trade(),scenario=p,entry_candle='2026-11-06T10:00:00+05:30',exit_candle='2026-11-06T10:10:00+05:30') for p in value['scenarios']]
     write_json(tmp_path/'v3_historical'/value['day']/'1m/results.json',value)
     at=AppTest.from_file(Path('app.py').resolve(),default_timeout=45).run()
-    assert at.metric[0].value=='Not available'
+    assert next(m for m in at.metric if m.label=='Realized Net P&L').value=='Not available'
     at.switch_page('backtest_page.py').run()
     for i,path in enumerate(['CLOSE_ONLY','HIGH_FIRST','LOW_FIRST'],1):
         at.selectbox(key='backtest_scenario').set_value(path).run()

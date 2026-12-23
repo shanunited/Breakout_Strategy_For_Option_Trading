@@ -8,7 +8,7 @@ WorkingDirectory=/opt/upstox-momentum-v4
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=V4_STATE_DIR=/var/lib/upstox-momentum-v4
 Environment=STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
-ExecStart=/opt/upstox-momentum/.venv/bin/python -m streamlit run /opt/upstox-momentum-v4/dashboard.py --server.address 127.0.0.1 --server.port 8504 --server.headless true --server.fileWatcherType none
+ExecStart=/opt/upstox-momentum/.venv/bin/python -m streamlit run /opt/upstox-momentum-v4/dashboard.py --server.address 127.0.0.1 --server.port 8504 --server.headless true --server.fileWatcherType none --server.baseUrlPath v3v4comparison
 Restart=always
 RestartSec=15
 Nice=15

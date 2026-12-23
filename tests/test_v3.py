@@ -440,3 +440,21 @@ def test_incomplete_marks_flag_coverage_as_partial(h):
     for p in [100,90,100]:h.run(p)
     h.market.omit={CE};h.run(90)
     assert summary(h.db,START.date().isoformat())['coverage_incomplete']
+
+
+def test_quarantine_preserves_entry_and_allows_new_trade_in_same_stock(h):
+    for price in [100, 90, 100]:
+        h.run(price)
+    original = h.trades[0]
+    next_day = START + timedelta(days=1)
+    h.db.execute(
+        "UPDATE trades SET quarantined_at=?, safety_status='QUARANTINED' WHERE id=?",
+        (next_day.isoformat(), original['id']),
+    )
+    h.db.commit()
+    for seconds, price in enumerate([100, 90, 100]):
+        h.run(price, now=next_day + timedelta(seconds=seconds))
+    assert len(h.trades) == 2
+    assert h.trades[0]['safety_status'] == 'QUARANTINED'
+    assert h.trades[0]['exit_at'] is None
+    assert h.trades[1]['day'] == next_day.date().isoformat()

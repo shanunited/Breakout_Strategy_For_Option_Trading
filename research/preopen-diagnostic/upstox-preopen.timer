@@ -1,0 +1,10 @@
+[Unit]
+Description=Start Upstox NSE pre-open capture daily at 08:59 IST
+
+[Timer]
+OnCalendar=*-*-* 08:59:00 Asia/Kolkata
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

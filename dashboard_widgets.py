@@ -38,10 +38,12 @@ def compact_table(trades):
     df=pd.DataFrame(records, columns=['Stock','Entry','Entry Reason','Exit','Exit Reason','Net P&L'])
     for col in ['Entry','Net P&L']:
         df[col]=[float(n) if (n:=number(str(v).replace('₹','').replace(',',''))) is not None else None for v in df[col]]
+    light=st.context.theme.type=='light'
+    gain,loss=('#15803d','#b91c1c') if light else ('#34d399','#f87171')
     def color(value):
         raw=str(value).replace('₹','').replace(',','')
         n=number(raw)
-        return 'color: #34d399; font-weight: 600' if n is not None and n>0 else 'color: #f87171; font-weight: 600' if n is not None and n<0 else ''
+        return f'color: {gain}; font-weight: 600' if n is not None and n>0 else f'color: {loss}; font-weight: 600' if n is not None and n<0 else ''
     styled=df.style.format(lambda v:money(v),subset=['Entry','Net P&L'],na_rep='Not available').map(color,subset=['Net P&L'])
     st.dataframe(styled, hide_index=True, width='stretch',
                  column_config={'Stock':st.column_config.TextColumn(width='small'),

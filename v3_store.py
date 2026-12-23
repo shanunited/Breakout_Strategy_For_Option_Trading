@@ -38,7 +38,6 @@ CREATE TABLE IF NOT EXISTS trades(id TEXT PRIMARY KEY,day TEXT NOT NULL,underlyi
  last_premium_ms INTEGER NOT NULL,last_quote_ms INTEGER NOT NULL,
  exit_at TEXT,exit_ms INTEGER,exit_price TEXT,exit_fee TEXT,exit_reason TEXT,
  gross_pnl TEXT,net_pnl TEXT,mfe TEXT,mae TEXT,UNIQUE(day,underlying_key));
-CREATE UNIQUE INDEX IF NOT EXISTS one_v3_open_stock ON trades(underlying_key) WHERE exit_at IS NULL;
 CREATE TABLE IF NOT EXISTS state_events(id INTEGER PRIMARY KEY,day TEXT NOT NULL,underlying_key TEXT,
  trade_id TEXT,happened_at TEXT NOT NULL,state TEXT,event TEXT NOT NULL,premium TEXT,details TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS event_by_stock ON state_events(day,underlying_key,id);
@@ -75,7 +74,17 @@ def connect(path):
     Path(path).parent.mkdir(parents=True,exist_ok=True)
     db=sqlite3.connect(path,timeout=20);db.row_factory=sqlite3.Row
     db.execute('PRAGMA journal_mode=WAL');db.execute('PRAGMA synchronous=FULL')
-    db.execute('PRAGMA foreign_keys=ON');db.executescript(SCHEMA);db.commit()
+    db.execute('PRAGMA foreign_keys=ON')
+    db.executescript(SCHEMA)
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        columns = {column[1] for column in db.execute('PRAGMA table_info(trades)')}
+        if 'quarantined_at' not in columns:
+            db.execute('ALTER TABLE trades ADD COLUMN quarantined_at TEXT')
+            db.execute('ALTER TABLE trades ADD COLUMN quarantine_reason TEXT')
+            db.execute('DROP INDEX IF EXISTS one_v3_open_stock')
+            db.execute('''CREATE UNIQUE INDEX one_v3_open_stock ON trades(underlying_key)
+                          WHERE exit_at IS NULL AND quarantined_at IS NULL''')
     return db
 
 

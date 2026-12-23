@@ -4,7 +4,7 @@ from feed import V3Feed,normalize_stream
 from provider import UpstoxProvider,normalize,QUOTES_URL
 from settings import IST
 from datetime import datetime
-from collections import Counter
+from collections import Counter,defaultdict,deque
 import threading,queue,time,json
 import ssl
 from urllib.parse import urlparse
@@ -12,15 +12,43 @@ from google.protobuf.json_format import MessageToDict
 from upstox_client.feeder.proto import MarketDataFeedV3_pb2
 
 class PriorityFeed(V3Feed):
-    def __init__(self,request,max_keys,recorder,capacity=4096):
+    event_driven=True
+    def __init__(self,request,max_keys,recorder,capacity=4096,buffer_scans=True):
         super().__init__(request,max_keys);self.recorder=recorder;self.risk=queue.Queue(capacity)
         self.active=frozenset();self.seen={};self.counters=Counter();self.epoch=0;self.overflow_count=0
         self.last_disconnect=None;self.closed_http=None
+        self.buffer_scans=buffer_scans
+        self.pending=defaultdict(lambda:deque(maxlen=256))
+        self.pending_count=0;self.max_pending=8192
+        self.scan_day=None;self.scan_session_drops=0
+        self.last_message_wall_ns=None
+    def set_scan_session(self,day,enabled):
+        with self.lock:
+            changed=day!=self.scan_day
+            if changed:
+                self.scan_day=day;self.scan_session_drops=0
+            if changed or not enabled:
+                # Outside scan hours retain current quotes, never old scan batches.
+                # Active-position processing has its own queue and is not cleared.
+                self.pending.clear();self.pending_count=0;self.overflow.clear()
+            self.buffer_scans=enabled
     def set_active(self,keys):
         with self.lock:
-            added=set(keys)-set(self.active);self.active=frozenset(keys)
+            added=set(keys)-set(self.active);removed=set(self.active)-set(keys);self.active=frozenset(keys)
+            for key in removed:self.seen.pop(key,None)
             for key in added:
-                for q in self.pending.get(key,[]):self.offer(key,q)
+                # Do not replay the pre-entry buffer as active-position observations.
+                self.pending_count-=len(self.pending.pop(key,()))
+                if key in self.cache:self.offer(key,self.cache[key])
+    def quotes(self,keys,max_age):
+        with self.lock:
+            result=super().quotes(keys,max_age)
+            self.pending_count=sum(len(v) for v in self.pending.values())
+            return result
+    def _subscriptions(self):
+        with self.lock:
+            super()._subscriptions()
+            self.pending_count=sum(len(v) for v in self.pending.values())
     def offer(self,key,q):
         previous=self.seen.get(key);current=(q['quote_ms'],q['last_trade_ms'],q['ltp'])
         if previous:
@@ -40,15 +68,19 @@ class PriorityFeed(V3Feed):
         initial=message.get('type','initial_feed')=='initial_feed'
         if initial:self.epoch+=1;self.seen.clear();self.recorder.emit('feed_snapshot',epoch=self.epoch)
         with self.lock:
-            self.last_message=time.monotonic()
+            self.last_message=time.monotonic();self.last_message_wall_ns=receipt_wall
             for key,item in (message.get('feeds') or {}).items():
                 q=normalize_stream(key,item,message.get('currentTs'))
                 if q['ltp']<=0 or not q['quote_ms']:continue
                 old=self.cache.get(key)
                 if old and q['quote_ms']<old['quote_ms']:self.counters['out_of_order']+=1;continue
                 q['_v4']=dict(receipt_wall_ns=receipt_wall,receipt_ns=receipt,decode_ns=decoded,epoch=self.epoch,initial=initial)
-                if len(self.pending[key])==self.pending[key].maxlen:self.overflow.add(key)
-                self.cache[key]=q;self.pending[key].append(dict(q))
+                self.cache[key]=q
+                if self.buffer_scans and key not in self.active:
+                    if self.pending_count>=self.max_pending or len(self.pending[key])==self.pending[key].maxlen:
+                        self.overflow.add(key);self.counters['scan_buffer_drops']+=1;self.scan_session_drops+=1
+                    else:
+                        self.pending[key].append(q);self.pending_count+=1
                 self.counters['updates']+=1
                 if key in self.active:self.offer(key,q)
     def _run(self):
@@ -78,15 +110,16 @@ class PriorityFeed(V3Feed):
                 socket_thread.join(timeout=2)
             except Exception as exc:
                 self.state='DISCONNECTED';self.recorder.emit('feed_error',error_type=type(exc).__name__)
-            with self.lock:self.cache.clear();self.pending.clear();self.seen.clear()
+            with self.lock:
+                self.cache.clear();self.pending.clear();self.seen.clear();self.overflow.clear();self.pending_count=0
             delay=300 if self.closed_http in [401,403] else min(backoff,30)
             backoff=min(backoff*2,30)
             if self.stop.wait(delay):break
         self.state='STOPPED'
 
 class BackgroundProvider(UpstoxProvider):
-    def __init__(self,config,recorder):
-        super().__init__(config=config);self.recorder=recorder;self.stream=PriorityFeed(self.request,config.ws_max_keys,recorder)
+    def __init__(self,config,recorder,buffer_scans=True):
+        super().__init__(config=config);self.recorder=recorder;self.stream=PriorityFeed(self.request,config.ws_max_keys,recorder,buffer_scans=buffer_scans)
         self.bg_stop=threading.Event();self.bg_lock=threading.RLock();self.targets=set();self.errors='';self.rest_calls=0
         self.thread=threading.Thread(target=self.background,daemon=True);self.thread.start()
     def request(self,url,params=None):

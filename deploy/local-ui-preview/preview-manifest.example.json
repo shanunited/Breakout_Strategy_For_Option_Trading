@@ -1,0 +1,9 @@
+{
+  "pull_request": 1,
+  "branch": "ui-refresh",
+  "commit": "7f147119a0f9f00a104f77c3ff66ddbfd2e0c5c5",
+  "worktree": "C:/path/to/isolated-ui-worktree",
+  "data_dir": "C:/path/to/preview-state/data",
+  "ledger_days": ["2026-11-05"],
+  "copied_reports": ["2026-11-05"]
+}

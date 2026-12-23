@@ -1,0 +1,14 @@
+[Unit]
+Description=Upstox NSE pre-open capture
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=ubuntu
+WorkingDirectory=/opt/upstox-momentum/research/preopen-diagnostic
+ExecStart=/opt/upstox-momentum/.venv/bin/python -u /opt/upstox-momentum/research/preopen-diagnostic/preopen_capture.py --scheduled --connect-lead-seconds 60
+SuccessExitStatus=2 77
+RuntimeMaxSec=19min
+TimeoutStopSec=45s
+UMask=0077

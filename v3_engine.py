@@ -168,7 +168,7 @@ class RetestEngine:
         if self.db.execute('SELECT 1 FROM trades WHERE day=? AND underlying_key=?',(row['day'],row['underlying_key'])).fetchone():return
         if self.db.execute('SELECT 1 FROM legacy_entry_locks WHERE day=? AND underlying_key=?',(row['day'],row['underlying_key'])).fetchone():
             self.quality(row,when,'COMPLETED FOR DAY: legacy entry already filled');return
-        if self.db.execute('SELECT 1 FROM trades WHERE exit_at IS NULL AND day<?',(row['day'],)).fetchone():
+        if self.db.execute('SELECT 1 FROM trades WHERE exit_at IS NULL AND quarantined_at IS NULL AND day<?',(row['day'],)).fetchone():
             self.quality(row,when,'UNRESOLVED PRIOR SESSION: new entries blocked');return
         trade_id=str(uuid5(NAMESPACE_URL,f"upstox-paper-v3:{row['day']}:{row['underlying_key']}"))
         theoretical,stop,distance=stop_level(buy['price'],tick)
@@ -179,7 +179,7 @@ class RetestEngine:
             highest_premium=buy['price'],lowest_premium=buy['price'],trailing_sl=stop,effective_distance_pct=distance,
             current_ltp=D(q['ltp']),safety_status='TRAILING_STOP_ACTIVE',last_premium_ms=q['last_trade_ms'],last_quote_ms=q['quote_ms'])
         save_row(self.db,'trades',record)
-        exposure=sum((D(t['entry_price'])*t['qty'] for t in rows(self.db,'SELECT entry_price,qty FROM trades WHERE day=? AND exit_at IS NULL',(row['day'],))),ZERO)
+        exposure=sum((D(t['entry_price'])*t['qty'] for t in rows(self.db,'SELECT entry_price,qty FROM trades WHERE day=? AND exit_at IS NULL AND quarantined_at IS NULL',(row['day'],))),ZERO)
         prior_peak=self.db.execute('SELECT amount FROM exposure_peak WHERE day=?',(row['day'],)).fetchone()
         peak=max(exposure,D(prior_peak[0]) if prior_peak else ZERO)
         self.db.execute('INSERT OR REPLACE INTO exposure_peak VALUES(?,?)',(row['day'],str(peak)))
@@ -271,9 +271,11 @@ class RetestEngine:
             raise ValueError('Live V3 accepts only authenticated Upstox observations')
         if not fresh(q,now,self.c.max_quote_age):return
         if self.active_schedule and q['last_trade_ms']<self.active_schedule.opened.timestamp()*1000:return
-        active=self.db.execute('SELECT * FROM trades WHERE option_key=? AND exit_at IS NULL',(key,)).fetchone()
+        active=self.db.execute('SELECT * FROM trades WHERE option_key=? AND exit_at IS NULL AND quarantined_at IS NULL',(key,)).fetchone()
         if active:
-            if active['pending_exit']=='EOD_EXIT' and q['quote_ms']<cutoff.timestamp()*1000:
+            if (active['day'] == now.date().isoformat()
+                    and active['pending_exit'] == 'EOD_EXIT'
+                    and q['quote_ms'] < cutoff.timestamp() * 1000):
                 save_row(self.db,'trades',dict(safety_status='UNRESOLVED_EOD',gross_unrealized=None,net_unrealized=None),dict(id=active['id']))
                 return
             if abs(D(q['ltp'])-tick_round(q['ltp'],active['tick']))>D(active['tick'])*D('.000001'):
@@ -378,7 +380,7 @@ class RetestEngine:
         schedule=self.provider.schedule(now.date()) if hasattr(self.provider,'schedule') else regular_schedule(now.date(),self.c.holidays)
         self.active_schedule=schedule
         self.actual_cutoff=schedule.cutoff(self.c.eod_exit_at) if schedule else None
-        opened=rows(self.db,'SELECT * FROM trades WHERE exit_at IS NULL')
+        opened=rows(self.db,'SELECT * FROM trades WHERE exit_at IS NULL AND quarantined_at IS NULL')
         if not schedule or not schedule.contains(now):
             for trade in opened:
                 status='UNRESOLVED_EOD' if trade['day']<now.date().isoformat() or not schedule or now>=self.actual_cutoff else 'WAITING_FOR_SESSION'
@@ -414,7 +416,7 @@ class RetestEngine:
             if (now-gap_start).total_seconds()>self.c.max_quote_age:
                 self.event(now.date().isoformat(),None,now.isoformat(),'DATA_GAP',
                     reason='Worker/feed observations were interrupted; unseen market path is unknown',from_at=gap_start.isoformat(),to_at=now.isoformat())
-                self.db.execute('UPDATE trades SET gross_unrealized=NULL,net_unrealized=NULL WHERE exit_at IS NULL')
+                self.db.execute('UPDATE trades SET gross_unrealized=NULL,net_unrealized=NULL WHERE exit_at IS NULL AND quarantined_at IS NULL')
                 self.snapshot(now-timedelta(microseconds=1))
         self.db.execute('BEGIN IMMEDIATE')
         try:
@@ -461,7 +463,7 @@ class RetestEngine:
                         self.option(key,sample,now,now<entry_cutoff,cutoff)
                 self.db.commit()
             # An unavailable mark is never displayed as a current valuation.
-            for trade in rows(self.db,'SELECT * FROM trades WHERE exit_at IS NULL'):
+            for trade in rows(self.db,'SELECT * FROM trades WHERE exit_at IS NULL AND quarantined_at IS NULL'):
                 q=quotes.get(trade['option_key'])
                 if q is None:q=locals().get('new_quotes',{}).get(trade['option_key'])
                 if not fresh(q,now,self.c.max_quote_age):

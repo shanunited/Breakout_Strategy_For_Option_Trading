@@ -1,6 +1,6 @@
 """Read-only UI projections. Trading decisions and stored records are untouched."""
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 import json
 from pathlib import Path
@@ -37,6 +37,8 @@ def exit_reason(value):
 
 
 def trade_status(trade):
+    if trade.get('quarantined_at'):
+        return 'Quarantined'
     if trade.get('exit_at') or trade.get('exit_candle'):
         return 'Completed' if number(trade.get('exit_price')) is not None else 'Unresolved'
     if (trade.get('result_type') == 'HISTORICAL_OHLC_MODEL'
@@ -51,12 +53,49 @@ def totals(trades, recorded=True):
     eligible = [t for t in closed if number(t.get('net_pnl')) is not None]
     wins = sum(number(t['net_pnl']) > 0 for t in eligible)
     losses = sum(number(t['net_pnl']) < 0 for t in eligible)
-    unknown = sum(trade_status(t) == 'Unresolved' or
+    unknown = sum(trade_status(t) in {'Unresolved', 'Quarantined'} or
                   (trade_status(t) == 'Completed' and number(t.get('net_pnl')) is None) for t in trades)
     realized = sum((number(t['net_pnl']) for t in eligible), Decimal(0)) if recorded and len(eligible) == len(closed) else None
     return dict(realized=realized, completed=len(closed), eligible=len(eligible), wins=wins, losses=losses,
                 win_rate=100*wins/len(eligible) if eligible else None, unknown=unknown,
                 open_count=len(trades)-len(closed))
+
+
+
+def peak_capital(path, day):
+    """Maximum recorded entry value open at once during an IST calendar day."""
+    if not Path(path).exists():
+        return None
+    try:
+        start = datetime.fromisoformat(day).replace(tzinfo=IST)
+        end = start + timedelta(days=1)
+        with closing(reader(path)) as db:
+            trades = rows(db, 'SELECT * FROM trades WHERE day <= ?', (day,))
+        events = []
+        for trade in trades:
+            entered = datetime.fromisoformat(trade['entry_at']) if trade.get('entry_at') else None
+            end_of_exposure = trade.get('exit_at') or trade.get('quarantined_at')
+            exited = datetime.fromisoformat(end_of_exposure) if end_of_exposure else None
+            if entered is None or entered.tzinfo is None or (exited and exited.tzinfo is None):
+                return None
+            if exited and exited < entered:
+                return None
+            if entered >= end or (exited and exited < start):
+                continue
+            price, qty = number(trade.get('entry_price')), number(trade.get('qty'))
+            if price is None or qty is None or price < 0 or qty <= 0:
+                return None
+            value = price * qty
+            events.append((max(entered, start), 0, value))
+            if exited and exited < end:
+                events.append((exited, 1, -value))
+        current = peak = Decimal(0)
+        for _, _, amount in sorted(events):
+            current += amount
+            peak = max(peak, current)
+        return peak
+    except (ValueError, TypeError, sqlite3.Error):
+        return None
 
 
 def compact_trades(trades):

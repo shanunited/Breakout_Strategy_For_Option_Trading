@@ -18,6 +18,7 @@ from v3_config import V3_DEFAULTS
 from v3_engine import RetestEngine
 from v3_store import connect,dumps,rows,import_legacy_locks
 from v3_analytics import summary
+from worker_clock import current_window,next_open,opening_wait
 
 LOG=logging.getLogger('v3_paper_worker')
 
@@ -79,6 +80,31 @@ def export_day(db,day,directory):
     (directory/'summary.json').write_text(dumps(summary(db,day)),encoding='utf-8')
 
 
+def prepare_open(provider,db,schedule,now,prepared_for=None):
+    """Warm today's contracts and subscriptions five minutes before the opening.
+
+    No quotes are passed to the strategy here and no positions are created.
+    """
+    target=next_open(schedule,now)
+    if target is None or target==prepared_for or (target-now).total_seconds()>300:
+        return prepared_for
+    equities,_=provider.universe(now.date())
+    keys=set(equities)
+    keys.update(r[0] for r in db.execute('SELECT option_key FROM trades WHERE exit_at IS NULL AND quarantined_at IS NULL'))
+    keys.update(r[0] for r in db.execute('SELECT option_key FROM setups WHERE day=? AND option_key IS NOT NULL',(now.date().isoformat(),)))
+    provider.set_stream_keys(keys)
+    LOG.info('V3 OPENING_PREPARED scheduled_at=%s stock_keys=%s feed=%s',target.isoformat(),len(equities),provider.feed_state)
+    return target
+
+
+def worker_wait(state,ok,config,now,schedule):
+    delay=30 if state=='MARKET_CLOSED' else (config.stream_cycle_seconds if config.use_websocket else config.poll_seconds)
+    if not ok:delay=max(15,delay)
+    # A closed-market cycle may finish just after the opening. Retry immediately.
+    if ok and state=='MARKET_CLOSED' and current_window(schedule,now):return 0.0
+    return opening_wait(delay,now,schedule)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode',choices=['live','replay'],default='live')
@@ -94,13 +120,21 @@ def main():
     try:
         with FileLock(str(path)+'.worker.lock').acquire(timeout=0),closing(connect(path)) as db:
             import_legacy_locks(db,DEFAULTS.db_path('live'))
-            provider=None
+            provider=None;schedule=None;prepared_for=None;opening_logged=None
             try:
                 while not stop.is_set():
                     try:
                         if provider is None:
                             load_dotenv(ENV_PATH,encoding='utf-8-sig',override=True)
                             provider=UpstoxProvider(config=V3_DEFAULTS)
+                        now=datetime.now(IST)
+                        schedule=provider.schedule(now.date())
+                        prepared_for=prepare_open(provider,db,schedule,now,prepared_for)
+                        started=datetime.now(IST);window=current_window(schedule,started)
+                        if window and opening_logged!=window.opened:
+                            LOG.info('V3 OPENING_CYCLE scheduled_at=%s started_at=%s lag_ms=%.3f',
+                                     window.opened.isoformat(),started.isoformat(),(started-window.opened).total_seconds()*1000)
+                            opening_logged=window.opened
                         ok=process_once(provider,db)
                     except Exception as exc:
                         message=safe_error(exc,getattr(provider,'token',''))
@@ -108,9 +142,9 @@ def main():
                         LOG.error('%s',message);ok=False
                     if args.once:return 0 if ok else 1
                     state=db.execute('SELECT state FROM heartbeat').fetchone()
-                    delay=30 if state and state[0]=='MARKET_CLOSED' else (V3_DEFAULTS.stream_cycle_seconds if V3_DEFAULTS.use_websocket else V3_DEFAULTS.poll_seconds)
+                    delay=worker_wait(state[0] if state else 'ERROR',ok,V3_DEFAULTS,datetime.now(IST),schedule)
                     LOG.info('V3 PAPER %s',state[0] if state else 'ERROR')
-                    stop.wait(delay if ok else max(15,delay))
+                    stop.wait(delay)
             finally:
                 if provider:provider.close()
     except Timeout:
